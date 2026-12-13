@@ -1,0 +1,81 @@
+pub fn locate_clock(crop: &Crop<'_>) -> Option<(usize, usize, usize, usize)> {
+    let (w, h) = (crop.width, crop.height);
+    if w < 16 || h < 12 {
+        return None;
+    }
+    // Where the ink is. The digits are the most inked rows of a capture, and the band around them
+    // keeps the threshold honest: the frame's own brightest patch can outshine the clock, so a
+    // threshold taken from the whole capture is not safe.
+    let global = crop.ink_level();
+    let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v > global).unwrap_or(false);
+    let ink: Vec<usize> = (0..h).map(|y| (0..w).filter(|x| lit(*x, y)).count()).collect();
+    let peak = ink.iter().copied().max().unwrap_or(0);
+    if peak == 0 {
+        return None;
+    }
+    let band = (h / 5).max(6);
+    let anchors: Vec<usize> = (0..h).filter(|y| ink[*y] * 2 >= peak).collect();
+    // One band per tight cluster of inked rows, brightest first.
+    let mut seeds: Vec<usize> = Vec::new();
+    for y in anchors {
+        if seeds.last().map(|prev| y > prev + band / 3).unwrap_or(true) {
+            seeds.push(y);
+        }
+    }
+    seeds.sort_by_key(|y| std::cmp::Reverse(ink[*y]));
+    for seed in seeds {
+        let y0 = seed.saturating_sub(band / 2);
+        let y1 = (seed + band / 2).min(h - 1);
+        let band_crop = crop.window(0, y0, w - 1, y1);
+        let level = band_crop.ink_level();
+        if let Some(clock) = clock_in_rows(&band_crop, level) {
+            return Some((clock.0, y0 + clock.1, clock.2, y0 + clock.3));
+        }
+    }
+    None
+}
+
+/// Four digits and the colon between them, inside a crop of just the band.
+fn clock_in_rows(band: &Crop<'_>, level: u8) -> Option<(usize, usize, usize, usize)> {
+    let (w, h) = (band.width, band.height);
+    let lit = |x: usize, y: usize| band.at(x, y).map(|v| v > level).unwrap_or(false);
+    // Runs of inked columns. One column of separation rejoins the strokes of a single digit.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    for x in 0..=w {
+        let on = x < w && (0..h).any(|y| lit(x, y));
+        match (on, open) {
+            (true, None) => open = Some(x),
+            (false, Some(start)) => {
+                match runs.last_mut() {
+                    Some(last) if start <= last.1 + 2 => last.1 = x - 1,
+                    _ => runs.push((start, x - 1)),
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    // Four digits of similar width with a narrow colon between the second and third: the clock's
+    // own signature, which keeps a score cell or a patch of scenery from being mistaken for it.
+    let widths: Vec<usize> = runs.iter().map(|(a, b)| b - a + 1).collect();
+    for i in 0..runs.len().saturating_sub(4) {
+        let digits = [widths[i], widths[i + 1], widths[i + 3], widths[i + 4]];
+        let colon = widths[i + 2];
+        let widest = digits.iter().copied().max().unwrap_or(0);
+        let narrowest = digits.iter().copied().min().unwrap_or(0);
+        if narrowest * 10 < widest * 6 || colon * 3 > widest {
+            continue;
+        }
+        let (x0, x1) = (runs[i].0, runs[i + 4].1);
+        // A clock is about three times wider than it is tall.
+        let width = x1 - x0 + 1;
+        if width < h * 2 || width > h * 6 {
+            continue;
+        }
+        let rows: Vec<usize> = (0..h).filter(|y| (x0..=x1).any(|x| lit(x, *y))).collect();
+        let (y0, y1) = (*rows.first()?, *rows.last()?);
+        return Some((x0, y0, x1, y1));
+    }
+    None
+}

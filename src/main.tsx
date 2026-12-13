@@ -1,0 +1,33 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles/tokens.css";
+import { App } from "./App";
+import { StatusOverlay } from "./overlays/StatusOverlay";
+import { PreviewOverlay } from "./overlays/PreviewOverlay";
+import { CounterOverlay } from "./overlays/CounterOverlay";
+import { RegionPicker } from "./overlays/RegionPicker";
+
+const params = new URLSearchParams(window.location.search);
+const overlay = params.get("overlay");
+
+if (overlay) {
+  document.documentElement.classList.add("is-overlay");
+  document.documentElement.style.background = "transparent";
+  document.body.style.background = "transparent";
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    {overlay === "status" ? (
+      <StatusOverlay />
+    ) : overlay === "preview" ? (
+      <PreviewOverlay />
+    ) : overlay === "counter" ? (
+      <CounterOverlay />
+    ) : overlay === "picker" ? (
+      <RegionPicker />
+    ) : (
+      <App />
+    )}
+  </StrictMode>
+);

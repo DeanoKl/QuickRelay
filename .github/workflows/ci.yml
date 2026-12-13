@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  frontend:
+    name: Frontend (typecheck, tests, bundle)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - name: Typecheck and bundle
+        run: npm run build
+      - name: Unit tests
+        run: npm test
+
+  rust:
+    name: Rust (clippy, tests, release build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tauri needs the MSVC toolchain and the WebView2 headers; both are present on Windows runners,
+      # but the project also needs npm so `tauri::generate_context!` can find the frontend dist.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Release build
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release

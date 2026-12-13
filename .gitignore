@@ -1,0 +1,63 @@
+# ---------------------------------------------------------------------------
+# QuickRelay .gitignore
+#
+# Rule of thumb: only source code, config and docs are committed. Anything that
+# is a build artifact, a local tool state, a secret or personal game data stays
+# on your machine.
+# ---------------------------------------------------------------------------
+
+# --- Dependencies & build outputs -----------------------------------------
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/
+*.tsbuildinfo
+vite.config.ts.timestamp-*
+
+# --- AI agent / planning scratchpads (never published) --------------------
+# Prompts, skill bundles and planning docs are personal working material.
+.agents/
+.claude/
+.cursor/
+skills-lock.json
+prompt.md
+APP_BLUEPRINT.md
+HANDOFF.md
+TASK_STATE.md
+
+# --- Local launch helpers with machine-specific paths ---------------------
+# (Launch QuickRelay.bat is portable and useful to others, so it is committed.)
+*.lnk
+
+# --- Personal data & secrets ---------------------------------------------
+# Nothing here should ever reach GitHub: settings, presets, session history,
+# logs and API keys are all local.
+*.env
+.env
+.env.*
+!*.env.example
+settings.json
+session-history.json
+backups/
+exports/
+backgrounds/
+portable.flag
+*.pem
+*.key
+*.pfx
+secrets.json
+
+# --- OS / editor / logs ---------------------------------------------------
+*.log
+logs/
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# --- Signing material for release installers (Tauri) ----------------------
+*.p12
+*.mobileprovision
