@@ -16,7 +16,7 @@ use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 static PICKING: AtomicBool = AtomicBool::new(false);
 
 /// A box on screen, in physical pixels as `(x, y, width, height)`.
-pub type BoxRect = (u32, u32, u32, u32);
+pub type BoxRect = (i32, i32, u32, u32);
 
 /// How a selection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,10 +58,10 @@ pub fn pick_region(app: &AppHandle) -> Result<(i32, i32, i32, i32), String> {
         *slot = None;
     }
 
-    let (mon_w, mon_h) = crate::overlay_win32::monitor_size(app);
+    let (vx, vy, vw, vh) = virtual_screen_rect(app);
     let window = WebviewWindowBuilder::new(app, PICKER_LABEL, WebviewUrl::App(PICKER_URL.into()))
         .title("Select the scoreboard region")
-        .inner_size(mon_w, mon_h)
+        .inner_size(800.0, 600.0)
         .position(0.0, 0.0)
         .decorations(false)
         .transparent(true)
@@ -73,6 +73,8 @@ pub fn pick_region(app: &AppHandle) -> Result<(i32, i32, i32, i32), String> {
         .build()
         .map_err(|e| format!("Could not open the selection window: {e}"))?;
 
+    let _ = window.set_position(tauri::PhysicalPosition::new(vx, vy));
+    let _ = window.set_size(tauri::PhysicalSize::new(vw, vh));
     let _ = window.set_focus();
     let _ = window.show();
 
@@ -97,7 +99,7 @@ pub fn pick_region(app: &AppHandle) -> Result<(i32, i32, i32, i32), String> {
     PICKING.store(false, Ordering::SeqCst);
 
     match picked {
-        Ok(Picked::Box((x, y, w, h))) => Ok((x as i32, y as i32, w.max(24) as i32, h.max(12) as i32)),
+        Ok(Picked::Box((x, y, w, h))) => Ok((x, y, w.max(24) as i32, h.max(12) as i32)),
         Ok(Picked::Cancelled) => Err("Selection cancelled".to_string()),
         Err(_) => Err("Selection timed out".to_string()),
     }
@@ -112,6 +114,52 @@ fn wait_for_selection() -> Result<Picked, &'static str> {
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
     Err("Selection timed out")
+}
+
+/// Called by the picker window with the box the user dragged (in window-local logical pixels),
+/// or `None` to cancel. Converts to physical virtual-screen pixels using the window's origin and DPI scale.
+pub fn submit_selection_from_window(
+    window: &tauri::WebviewWindow,
+    box_: Option<(i32, i32, u32, u32)>,
+) {
+    let converted = box_.map(|(x, y, w, h)| {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let origin = window.outer_position().map(|p| (p.x, p.y)).unwrap_or((0, 0));
+        let px = origin.0 + (x as f64 * scale).round() as i32;
+        let py = origin.1 + (y as f64 * scale).round() as i32;
+        let pw = (w as f64 * scale).round().max(1.0) as u32;
+        let ph = (h as f64 * scale).round().max(1.0) as u32;
+        (px, py, pw, ph)
+    });
+    submit_selection(converted);
+}
+
+#[cfg(windows)]
+fn virtual_screen_rect(app: &AppHandle) -> (i32, i32, u32, u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    if vw > 0 && vh > 0 {
+        (vx, vy, vw as u32, vh as u32)
+    } else {
+        let (mw, mh) = crate::overlay_win32::monitor_size(app);
+        (0, 0, mw as u32, mh as u32)
+    }
+}
+
+#[cfg(not(windows))]
+fn virtual_screen_rect(app: &AppHandle) -> (i32, i32, u32, u32) {
+    let (mw, mh) = crate::overlay_win32::monitor_size(app);
+    (0, 0, mw as u32, mh as u32)
 }
 
 /// Called by the picker window with the box the user dragged, or `None` to cancel.

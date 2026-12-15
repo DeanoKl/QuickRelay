@@ -1,5 +1,6 @@
 import { api } from "../api";
-import type { ApplicationSettings, OverlayWidgetConfig } from "../types";
+import { ThemeColorPicker } from "../components/ThemeColorPicker";
+import type { ApplicationSettings, KickoffWarningSettings, OverlayWidgetConfig } from "../types";
 
 interface Props {
   settings: ApplicationSettings;
@@ -57,11 +58,34 @@ export function OverlaysView({ settings, onUpdate }: Props) {
     { key: "clock", title: "Overlay 4: Match Clock" },
   ];
 
-  const kickoff = settings.kickoff_warning ?? {
-    enabled: true,
-    warn_secs: 30,
-    urgent_secs: 10,
+  const kickoff: KickoffWarningSettings = {
+    enabled: settings.kickoff_warning?.enabled ?? true,
+    warn_secs: settings.kickoff_warning?.warn_secs ?? 30,
+    urgent_secs: settings.kickoff_warning?.urgent_secs ?? 10,
+    vignette_enabled: settings.kickoff_warning?.vignette_enabled ?? true,
+    vignette_duration_ms: settings.kickoff_warning?.vignette_duration_ms ?? 3500,
+    vignette_beat_hz: settings.kickoff_warning?.vignette_beat_hz ?? 1.0,
+    vignette_intensity: settings.kickoff_warning?.vignette_intensity ?? 1.0,
+    vignette_thickness: settings.kickoff_warning?.vignette_thickness ?? 1.0,
+    vignette_start_color: settings.kickoff_warning?.vignette_start_color ?? "#facc15",
+    vignette_mid_color: settings.kickoff_warning?.vignette_mid_color ?? "#f97316",
+    vignette_end_color: settings.kickoff_warning?.vignette_end_color ?? "#ef4444",
+    vignette_play_chime: settings.kickoff_warning?.vignette_play_chime ?? true,
   };
+
+  const updateKickoff = (patch: Partial<KickoffWarningSettings>) =>
+    void onUpdate({
+      ...settings,
+      kickoff_warning: { ...kickoff, ...patch },
+    });
+
+  const vignetteSwatches = [
+    { name: "Yellow", hex: "#facc15" },
+    { name: "Orange", hex: "#f97316" },
+    { name: "Red", hex: "#ef4444" },
+    { name: "Cyan", hex: "#22d3ee" },
+    { name: "Magenta", hex: "#ec4899" },
+  ];
 
   return (
     <div>
@@ -193,63 +217,177 @@ export function OverlaysView({ settings, onUpdate }: Props) {
             {key === "status" && (
               <div
                 style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "14px",
-                  alignItems: "center",
+                  display: "grid",
+                  gap: "12px",
                   marginTop: "12px",
                   paddingTop: "10px",
                   borderTop: "1px solid var(--border-subtle)",
                   fontSize: "12px",
                 }}
               >
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                  <input
-                    type="checkbox"
-                    checked={kickoff.enabled}
-                    onChange={(e) =>
-                      void onUpdate({
-                        ...settings,
-                        kickoff_warning: { ...kickoff, enabled: e.target.checked },
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "14px", alignItems: "center" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <input
+                      type="checkbox"
+                      checked={kickoff.enabled}
+                      onChange={(e) => updateKickoff({ enabled: e.target.checked })}
+                    />
+                    Kickoff warning
+                  </label>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    Warn at (s)
+                    <input
+                      className="input"
+                      type="number"
+                      min={2}
+                      max={300}
+                      style={{ width: "68px" }}
+                      value={kickoff.warn_secs}
+                      onChange={(e) =>
+                        updateKickoff({ warn_secs: Number(e.target.value) || 30 })
+                      }
+                    />
+                  </label>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    Urgent at (s)
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={299}
+                      style={{ width: "68px" }}
+                      value={kickoff.urgent_secs}
+                      onChange={(e) =>
+                        updateKickoff({ urgent_secs: Number(e.target.value) || 10 })
+                      }
+                    />
+                  </label>
+                  <button
+                    className="btn btn-primary"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() => void api.testKickoffVignette()}
+                  >
+                    Test Kickoff Vignette
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "14px", alignItems: "center" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <input
+                      type="checkbox"
+                      checked={kickoff.vignette_enabled ?? true}
+                      onChange={(e) => updateKickoff({ vignette_enabled: e.target.checked })}
+                    />
+                    Monitor-border vignette when tabbed out
+                  </label>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <input
+                      type="checkbox"
+                      checked={kickoff.vignette_play_chime ?? true}
+                      onChange={(e) => updateKickoff({ vignette_play_chime: e.target.checked })}
+                    />
+                    Play chime on tabbed-out kickoff
+                  </label>
+                  <button
+                    className="btn"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() =>
+                      updateKickoff({
+                        vignette_duration_ms: 3500,
+                        vignette_beat_hz: 1.0,
+                        vignette_intensity: 1.0,
+                        vignette_thickness: 1.0,
+                        vignette_start_color: "#facc15",
+                        vignette_mid_color: "#f97316",
+                        vignette_end_color: "#ef4444",
                       })
                     }
+                  >
+                    Reset Vignette Defaults
+                  </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "10px" }}>
+                  <label style={{ display: "grid", gap: "4px" }}>
+                    Duration ({((kickoff.vignette_duration_ms ?? 3500) / 1000).toFixed(1)}s)
+                    <input
+                      type="range"
+                      min={1500}
+                      max={10000}
+                      step={250}
+                      value={kickoff.vignette_duration_ms ?? 3500}
+                      onChange={(e) =>
+                        updateKickoff({ vignette_duration_ms: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: "4px" }}>
+                    Beat Speed ({(kickoff.vignette_beat_hz ?? 1.0).toFixed(1)} Hz)
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={4.0}
+                      step={0.25}
+                      value={kickoff.vignette_beat_hz ?? 1.0}
+                      onChange={(e) =>
+                        updateKickoff({ vignette_beat_hz: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: "4px" }}>
+                    Intensity ({Math.round((kickoff.vignette_intensity ?? 1.0) * 100)}%)
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={2.0}
+                      step={0.05}
+                      value={kickoff.vignette_intensity ?? 1.0}
+                      onChange={(e) =>
+                        updateKickoff({ vignette_intensity: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: "4px" }}>
+                    Border &amp; Glow ({Math.round((kickoff.vignette_thickness ?? 1.0) * 100)}%)
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.5}
+                      step={0.1}
+                      value={kickoff.vignette_thickness ?? 1.0}
+                      onChange={(e) =>
+                        updateKickoff({ vignette_thickness: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" }}>
+                  <ThemeColorPicker
+                    label="Start Color"
+                    value={kickoff.vignette_start_color ?? "#facc15"}
+                    fallback="#facc15"
+                    swatches={vignetteSwatches}
+                    onChange={(hex) => updateKickoff({ vignette_start_color: hex })}
+                    onReset={() => updateKickoff({ vignette_start_color: "#facc15" })}
                   />
-                  Kickoff warning
-                </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                  Warn at (s)
-                  <input
-                    className="input"
-                    type="number"
-                    min={2}
-                    max={300}
-                    style={{ width: "68px" }}
-                    value={kickoff.warn_secs}
-                    onChange={(e) =>
-                      void onUpdate({
-                        ...settings,
-                        kickoff_warning: { ...kickoff, warn_secs: Number(e.target.value) || 30 },
-                      })
-                    }
+                  <ThemeColorPicker
+                    label="Mid Color"
+                    value={kickoff.vignette_mid_color ?? "#f97316"}
+                    fallback="#f97316"
+                    swatches={vignetteSwatches}
+                    onChange={(hex) => updateKickoff({ vignette_mid_color: hex })}
+                    onReset={() => updateKickoff({ vignette_mid_color: "#f97316" })}
                   />
-                </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                  Urgent at (s)
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    max={299}
-                    style={{ width: "68px" }}
-                    value={kickoff.urgent_secs}
-                    onChange={(e) =>
-                      void onUpdate({
-                        ...settings,
-                        kickoff_warning: { ...kickoff, urgent_secs: Number(e.target.value) || 10 },
-                      })
-                    }
+                  <ThemeColorPicker
+                    label="Urgent End Color"
+                    value={kickoff.vignette_end_color ?? "#ef4444"}
+                    fallback="#ef4444"
+                    swatches={vignetteSwatches}
+                    onChange={(hex) => updateKickoff({ vignette_end_color: hex })}
+                    onReset={() => updateKickoff({ vignette_end_color: "#ef4444" })}
                   />
-                </label>
+                </div>
               </div>
             )}
           </section>

@@ -6,7 +6,11 @@ use std::time::Duration;
 #[cfg(windows)]
 use windows::core::PWSTR;
 #[cfg(windows)]
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
+#[cfg(windows)]
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 #[cfg(windows)]
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -22,7 +26,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 #[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible,
+};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 pub fn vk_from_key_name(name: &str) -> Option<u16> {
@@ -90,35 +97,120 @@ pub fn build_unicode_key_pairs(text: &str) -> Vec<(u16, bool)> {
     pairs
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GameWindowInfo {
+    pub hwnd: isize,
+    pub rect: (i32, i32, i32, i32),
+    pub monitor_rect: (i32, i32, i32, i32),
+}
+
+#[cfg(windows)]
+unsafe fn process_name_for_hwnd(hwnd: HWND) -> Option<String> {
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return None;
+    }
+    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_WIN32,
+        PWSTR(buf.as_mut_ptr()),
+        &mut size,
+    );
+    let _ = CloseHandle(handle);
+    ok.ok()?;
+    let full = String::from_utf16_lossy(&buf[..size as usize]);
+    Path::new(&full)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
 #[cfg(windows)]
 pub fn get_foreground_process_name() -> Option<String> {
-    unsafe {
-        let hwnd: HWND = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return None;
-        }
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 {
-            return None;
-        }
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 1024];
-        let mut size = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut size,
-        );
-        let _ = CloseHandle(handle);
-        ok.ok()?;
-        let full = String::from_utf16_lossy(&buf[..size as usize]);
-        Path::new(&full)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
+    unsafe { process_name_for_hwnd(GetForegroundWindow()) }
+}
+
+/// Finds a visible, non-minimized top-level window matching any of `process_names`,
+/// returning its HWND, window rect, and the physical rect `(x, y, w, h)` of the monitor it sits on.
+#[cfg(windows)]
+pub fn find_game_window(process_names: &[String]) -> Option<GameWindowInfo> {
+    if process_names.is_empty() {
+        return None;
     }
+    struct Search<'a> {
+        targets: &'a [String],
+        found: Option<GameWindowInfo>,
+    }
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let state = &mut *(lparam.0 as *mut Search<'_>);
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let Some(proc_name) = process_name_for_hwnd(hwnd) else {
+            return BOOL(1);
+        };
+        if !state
+            .targets
+            .iter()
+            .any(|t| proc_name.eq_ignore_ascii_case(t))
+        {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return BOOL(1);
+        }
+        if rect.right - rect.left < 200 || rect.bottom - rect.top < 200 {
+            return BOOL(1);
+        }
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor_rect = if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            (
+                mi.rcMonitor.left,
+                mi.rcMonitor.top,
+                mi.rcMonitor.right - mi.rcMonitor.left,
+                mi.rcMonitor.bottom - mi.rcMonitor.top,
+            )
+        } else {
+            (
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
+        };
+        state.found = Some(GameWindowInfo {
+            hwnd: hwnd.0 as isize,
+            rect: (rect.left, rect.top, rect.right, rect.bottom),
+            monitor_rect,
+        });
+        BOOL(0)
+    }
+
+    let mut search = Search {
+        targets: process_names,
+        found: None,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut search as *mut _ as isize));
+    }
+    search.found
+}
+
+#[cfg(not(windows))]
+pub fn find_game_window(_process_names: &[String]) -> Option<GameWindowInfo> {
+    None
 }
 
 #[cfg(not(windows))]

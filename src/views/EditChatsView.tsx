@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type {
   ApplicationSettings,
@@ -32,6 +32,16 @@ export const SLOT_TOKEN_HELP: Array<{ token: string; label: string; sample: stri
 export function EditChatsView({ settings, onUpdate }: Props) {
   const [menuTab, setMenuTab] = useState<MenuType>("Primary");
   const [selectedPresetId, setSelectedPresetId] = useState<string>(settings.active_preset_id);
+  const prevActivePresetRef = useRef<string>(settings.active_preset_id);
+
+  useEffect(() => {
+    if (settings.active_preset_id !== prevActivePresetRef.current) {
+      if (selectedPresetId === prevActivePresetRef.current) {
+        setSelectedPresetId(settings.active_preset_id);
+      }
+      prevActivePresetRef.current = settings.active_preset_id;
+    }
+  }, [settings.active_preset_id, selectedPresetId]);
   const [newName, setNewName] = useState("");
   const [importStatus, setImportStatus] = useState<{ text: string; title?: string } | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -45,7 +55,24 @@ export function EditChatsView({ settings, onUpdate }: Props) {
 
   if (!preset) return null;
 
-  const slots = menuTab === "Primary" ? preset.primary_menu : preset.secondary_menu;
+  const rawSlots = menuTab === "Primary" ? preset.primary_menu : preset.secondary_menu;
+  const slots: QuickChatMessage[] = DIRECTIONS.flatMap((firstDir, fi) =>
+    DIRECTIONS.map((_secondDir, si) => {
+      const idx = fi * 4 + si;
+      return (
+        rawSlots.find((m) => m.slot_index === idx) ??
+        rawSlots.filter((m) => m.direction === firstDir)[si] ?? {
+          id: `${preset.id}-${menuTab.toLowerCase()}-${idx}`,
+          menu: menuTab,
+          slot_index: idx,
+          direction: firstDir,
+          text: "",
+          channel_override: "Inherit",
+          enabled: true,
+        }
+      );
+    })
+  );
 
   const updatePreset = async (updated: Preset) => {
     const nextPresets = settings.presets.map((p) => (p.id === updated.id ? updated : p));
@@ -256,8 +283,6 @@ export function EditChatsView({ settings, onUpdate }: Props) {
             className="btn"
             onClick={async () => {
               await api.setActivePreset(preset.id);
-              const fresh = await api.getSettings();
-              await onUpdate(fresh);
             }}
             disabled={preset.id === settings.active_preset_id}
           >
@@ -366,18 +391,31 @@ export function EditChatsView({ settings, onUpdate }: Props) {
             </select>
           </label>
 
-          <div className="no-print" style={{ marginLeft: "auto", display: "flex", gap: "6px" }}>
+          <div className="no-print" style={{ marginLeft: "auto", display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
             <button
+              type="button"
               className={`btn ${menuTab === "Primary" ? "btn-primary" : ""}`}
               onClick={() => setMenuTab("Primary")}
             >
-              Primary Menu (16)
+              Primary Menu (16){(settings.active_menu ?? "Primary") === "Primary" ? " ✓" : ""}
             </button>
             <button
+              type="button"
               className={`btn ${menuTab === "Secondary" ? "btn-primary" : ""}`}
               onClick={() => setMenuTab("Secondary")}
             >
-              Secondary Menu (16)
+              Secondary Menu (16){(settings.active_menu ?? "Primary") === "Secondary" ? " ✓" : ""}
+            </button>
+            <button
+              type="button"
+              className={`btn ${(settings.active_menu ?? "Primary") === menuTab ? "" : "btn-primary"}`}
+              disabled={(settings.active_menu ?? "Primary") === menuTab}
+              title="Select which menu (Primary or Secondary) your controller/keyboard uses by default in-game"
+              onClick={() => void onUpdate({ ...settings, active_menu: menuTab })}
+            >
+              {(settings.active_menu ?? "Primary") === menuTab
+                ? `Active: ${menuTab}`
+                : `Select ${menuTab} Menu`}
             </button>
           </div>
         </div>

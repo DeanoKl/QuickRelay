@@ -8,6 +8,7 @@ pub mod region_picker;
 pub mod scoreboard;
 pub mod sender_win32;
 pub mod storage;
+pub mod wgc_capture;
 
 use audio::LoopbackState;
 use chrono::Utc;
@@ -813,8 +814,8 @@ async fn pick_scoreboard_region(
 
 /// Called by the picker window once the user releases the mouse or presses Escape.
 #[tauri::command]
-fn finish_scoreboard_region(box_: Option<(u32, u32, u32, u32)>) {
-    region_picker::submit_selection(box_);
+fn finish_scoreboard_region(window: tauri::WebviewWindow, box_: Option<(i32, i32, u32, u32)>) {
+    region_picker::submit_selection_from_window(&window, box_);
 }
 
 /// What the scoreboard reader currently sees, for the Options page live preview.
@@ -884,6 +885,62 @@ fn clear_logs(state: tauri::State<'_, AppState>) -> Result<(), String> {
         .lock()
         .map(|mut g| g.clear())
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_kickoff_alert() -> overlay_win32::KickoffAlertPayload {
+    overlay_win32::current_kickoff_alert()
+}
+
+#[tauri::command]
+async fn test_kickoff_vignette(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let (procs, mut kw, sounds) = {
+        let guard = state.settings.lock().map_err(|e| e.to_string())?;
+        let procs = guard
+            .game_profiles
+            .iter()
+            .find(|p| p.id == guard.active_game_profile_id)
+            .or_else(|| guard.game_profiles.first())
+            .map(|p| p.process_names.clone())
+            .unwrap_or_default();
+        (procs, guard.kickoff_warning.clone(), guard.sounds.clone())
+    };
+    kw.clamp();
+    let monitor_rect = sender_win32::find_game_window(&procs)
+        .map(|info| info.monitor_rect)
+        .or_else(|| {
+            app.get_webview_window("main")
+                .and_then(|w| w.current_monitor().ok().flatten())
+                .or_else(|| app.primary_monitor().ok().flatten())
+                .map(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    (p.x, p.y, s.width as i32, s.height as i32)
+                })
+        })
+        .unwrap_or((0, 0, 1920, 1080));
+
+    let app_for_show = app.clone();
+    let kw_for_show = kw.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        overlay_win32::trigger_kickoff_vignette(&app_for_show, monitor_rect, &kw_for_show);
+    })
+    .await;
+
+    if kw.vignette_play_chime {
+        audio::play_native_chime(ChimeKind::AppEnabled, &sounds);
+    }
+
+    static TEST_GEN: AtomicU64 = AtomicU64::new(0);
+    let gen = TEST_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let wait_ms = kw.vignette_duration_ms + 120;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        if TEST_GEN.load(Ordering::Relaxed) == gen {
+            overlay_win32::clear_kickoff_vignette(&app);
+        }
+    });
+    Ok(())
 }
 
 /// Builds the tray icon around the enable/pause entry that `AppState` keeps for relabelling.
@@ -1149,13 +1206,54 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
-            } else if label.starts_with("overlay-") && !region_picker::is_picker(label) {
+            } else if label.starts_with("overlay-") && label != "overlay-vignette" && !region_picker::is_picker(label) {
                 if let WindowEvent::Moved(pos) = event {
-                    let app = window.app_handle();
+                    let app = window.app_handle().clone();
+                    let label_owned = label.to_string();
                     let state = app.state::<AppState>();
                     if let Ok(mut guard) = state.settings.lock() {
-                        update_overlay_position_from_physical(app, label, pos.x, pos.y, &mut guard);
-                    };
+                        update_overlay_position_from_physical(
+                            &app,
+                            &label_owned,
+                            pos.x,
+                            pos.y,
+                            &mut guard,
+                            false,
+                        );
+                    }
+                    static MOVE_GEN: AtomicU64 = AtomicU64::new(0);
+                    let gen = MOVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(160));
+                        if MOVE_GEN.load(Ordering::Relaxed) != gen || overlay_win32::is_left_button_down() {
+                            return;
+                        }
+                        if let Some(win) = app.get_webview_window(&label_owned) {
+                            if let Ok(pos) = win.outer_position() {
+                                let state = app.state::<AppState>();
+                                let overlays_snapshot = if let Ok(mut guard) = state.settings.lock() {
+                                    if update_overlay_position_from_physical(
+                                        &app,
+                                        &label_owned,
+                                        pos.x,
+                                        pos.y,
+                                        &mut guard,
+                                        true,
+                                    ) {
+                                        let _ = state.storage.save_settings(&guard);
+                                        Some(guard.overlays.clone())
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                };
+                                if let Some(overlays) = overlays_snapshot {
+                                    let _ = app.emit("quickrelay://overlays-updated", &overlays);
+                                }
+                            }
+                        }
+                    });
                 }
             }
         })
@@ -1202,6 +1300,8 @@ pub fn run() {
             set_loopback_meter,
             get_logs,
             clear_logs,
+            get_kickoff_alert,
+            test_kickoff_vignette,
         ])
         .run(tauri::generate_context!())
         .expect("error while running QuickRelay");

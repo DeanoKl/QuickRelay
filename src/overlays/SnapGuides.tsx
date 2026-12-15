@@ -56,8 +56,9 @@ export function SnapGuides({ initialX = 0, initialY = 0 }: SnapGuidesProps) {
         const now = performance.now();
         if (now - lastEmitRef.current < 100) return;
         lastEmitRef.current = now;
-        const monW = window.screen.width || 1920;
-        const monH = window.screen.height || 1080;
+        const dpr = window.devicePixelRatio || 1;
+        const monW = (window.screen.width || 1920) * dpr;
+        const monH = (window.screen.height || 1080) * dpr;
         const norm = normalizeOverlayPos(e.payload.x, e.payload.y, monW, monH);
         setPos({ xPct: norm.xPct, yPct: norm.yPct });
       })

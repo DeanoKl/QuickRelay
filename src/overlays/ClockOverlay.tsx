@@ -117,9 +117,9 @@ export function ClockOverlay() {
             fontWeight: 700,
           }}
         >
-          <span style={{ color: "var(--accent-cyan)" }}>{reading.score}</span>
+          <span style={{ color: reading.score_color ?? "var(--accent-cyan)" }}>{reading.score}</span>
           <span style={{ color: "var(--text-muted)" }}>-</span>
-          <span style={{ color: "var(--accent-amber)" }}>{reading.opponent_score}</span>
+          <span style={{ color: reading.opponent_score_color ?? "var(--accent-amber)" }}>{reading.opponent_score}</span>
         </div>
       ) : (
         <div

@@ -3,7 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { playChime, primeChimeAudio } from "./audio/chimes";
-import type { ApplicationSettings, ChimeKind, StatusChangedPayload } from "./types";
+import type { ApplicationSettings, ChimeKind, OverlaySettings, StatusChangedPayload } from "./types";
 import { applyAppearance } from "./utils/themeApply";
 import { QuickRelayLogo } from "./components/QuickRelayLogo";
 import { EditChatsView } from "./views/EditChatsView";
@@ -137,11 +137,26 @@ export function App() {
             }
           : prev
       );
+      if (persistedRef.current) {
+        persistedRef.current = {
+          ...persistedRef.current,
+          enabled: e.payload.enabled,
+          active_preset_id: e.payload.active_preset_id,
+          current_channel: e.payload.current_channel as ApplicationSettings["current_channel"],
+        };
+      }
+    });
+    const unlistenOverlays = listen<OverlaySettings>("quickrelay://overlays-updated", (e) => {
+      setSettings((prev) => (prev ? { ...prev, overlays: e.payload } : prev));
+      if (persistedRef.current) {
+        persistedRef.current = { ...persistedRef.current, overlays: e.payload };
+      }
     });
     return () => {
       void unlistenChime.then((f) => f());
       void unlistenNav.then((f) => f());
       void unlistenStatus.then((f) => f());
+      void unlistenOverlays.then((f) => f());
     };
   }, []);
 
@@ -289,6 +304,21 @@ export function App() {
               {settings.enabled ? "ACTIVE" : "PAUSED"}
             </span>
             <span className="badge badge-muted">{effectiveChannel}</span>
+            <button
+              type="button"
+              className={`badge ${(settings.active_menu ?? "Primary") === "Secondary" ? "badge-ok" : "badge-muted"}`}
+              style={{ border: "none", cursor: "pointer" }}
+              title="Click to switch between Primary and Secondary quick-chat menus"
+              onClick={() =>
+                void handleUpdate({
+                  ...settings,
+                  active_menu:
+                    (settings.active_menu ?? "Primary") === "Primary" ? "Secondary" : "Primary",
+                })
+              }
+            >
+              {(settings.active_menu ?? "Primary").toUpperCase()} MENU
+            </button>
             <span style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
               {activePreset?.name ?? "No Preset"}
             </span>

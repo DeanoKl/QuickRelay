@@ -7,6 +7,7 @@ import { PreviewOverlay } from "./overlays/PreviewOverlay";
 import { CounterOverlay } from "./overlays/CounterOverlay";
 import { ClockOverlay } from "./overlays/ClockOverlay";
 import { RegionPicker } from "./overlays/RegionPicker";
+import { VignetteOverlay } from "./overlays/VignetteOverlay";
 
 const params = new URLSearchParams(window.location.search);
 const overlay = params.get("overlay");
@@ -29,6 +30,8 @@ createRoot(document.getElementById("root")!).render(
       <ClockOverlay />
     ) : overlay === "picker" ? (
       <RegionPicker />
+    ) : overlay === "vignette" ? (
+      <VignetteOverlay />
     ) : (
       <App />
     )}

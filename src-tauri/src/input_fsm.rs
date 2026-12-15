@@ -553,6 +553,13 @@ impl InputFsm {
                     });
                     return;
                 }
+                if matches!(self.phase, MenuFsmPhase::SecondaryArmed { .. }) {
+                    self.phase = MenuFsmPhase::Idle;
+                    effects.push(FsmEffect::FsmStateChanged {
+                        phase: self.phase.clone(),
+                    });
+                    return;
+                }
                 self.phase = MenuFsmPhase::SecondaryArmed {
                     started_at_ms: now_ms,
                 };
@@ -598,9 +605,15 @@ impl InputFsm {
 
         match self.phase.clone() {
             MenuFsmPhase::Idle => {
-                self.phase = MenuFsmPhase::PrimaryCategorySelected {
-                    first: dir,
-                    started_at_ms: now_ms,
+                self.phase = match settings.active_menu {
+                    MenuType::Primary => MenuFsmPhase::PrimaryCategorySelected {
+                        first: dir,
+                        started_at_ms: now_ms,
+                    },
+                    MenuType::Secondary => MenuFsmPhase::SecondaryCategorySelected {
+                        first: dir,
+                        started_at_ms: now_ms,
+                    },
                 };
                 effects.push(FsmEffect::FsmStateChanged {
                     phase: self.phase.clone(),
@@ -1370,6 +1383,7 @@ mod tests {
             score: Some(4),
             opponent_score: Some(2),
             clock_secs: Some(60),
+            ..Default::default()
         });
         assert_eq!(
             expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
@@ -1381,6 +1395,7 @@ mod tests {
             score: Some(2),
             opponent_score: Some(2),
             clock_secs: Some(60),
+            ..Default::default()
         });
         assert_eq!(
             expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
@@ -1392,6 +1407,7 @@ mod tests {
             score: Some(1),
             opponent_score: Some(2),
             clock_secs: Some(60),
+            ..Default::default()
         });
         assert_eq!(
             expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
@@ -1410,6 +1426,7 @@ mod tests {
             score: Some(2),
             opponent_score: Some(1),
             clock_secs: Some(264),
+            ..Default::default()
         });
         let out = expand_slot_tokens(
             "{score} {clock} {time} {match} {opponent_score} {score_diff} {result}",
@@ -1423,6 +1440,28 @@ mod tests {
         crate::scoreboard::publish(crate::scoreboard::ScoreboardReading::default());
         let out = expand_slot_tokens("{clock}", &settings, "P", ChatChannel::Team);
         assert_eq!(out, "--:--");
+    }
+
+    #[test]
+    fn active_menu_secondary_sends_from_secondary_slots_directly() {
+        let mut settings = ApplicationSettings {
+            active_menu: MenuType::Secondary,
+            ..ApplicationSettings::default()
+        };
+        let mut fsm = InputFsm {
+            game_is_foreground: true,
+            ..Default::default()
+        };
+        let mut effects = Vec::new();
+        fsm.execute_action(AppAction::DirectionUp, 100, &mut settings, &mut effects);
+        fsm.execute_action(AppAction::DirectionUp, 120, &mut settings, &mut effects);
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            FsmEffect::SendChat {
+                menu: MenuType::Secondary,
+                ..
+            }
+        )));
     }
 }
 

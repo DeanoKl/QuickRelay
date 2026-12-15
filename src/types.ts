@@ -110,6 +110,27 @@ export interface KickoffWarningSettings {
   enabled: boolean;
   warn_secs: number;
   urgent_secs: number;
+  vignette_enabled?: boolean;
+  vignette_duration_ms?: number;
+  vignette_beat_hz?: number;
+  vignette_intensity?: number;
+  vignette_thickness?: number;
+  vignette_start_color?: string;
+  vignette_mid_color?: string;
+  vignette_end_color?: string;
+  vignette_play_chime?: boolean;
+}
+
+export interface KickoffAlertPayload {
+  active: boolean;
+  duration_ms: number;
+  remaining_ms: number;
+  beat_hz: number;
+  intensity: number;
+  thickness: number;
+  start_color: string;
+  mid_color: string;
+  end_color: string;
 }
 
 export interface ChimeChannelConfig {
@@ -157,6 +178,8 @@ export interface ScoreboardReading {
   score: number | null;
   opponent_score: number | null;
   clock_secs: number | null;
+  score_color?: string | null;
+  opponent_score_color?: string | null;
 }
 
 export interface ScoreboardState {
@@ -192,6 +215,7 @@ export interface ApplicationSettings {
   session_counter: SessionCounterState;
   scoreboard: ScoreboardSettings;
   kickoff_warning?: KickoffWarningSettings;
+  active_menu?: MenuType;
 }
 
 export interface SessionEntry {

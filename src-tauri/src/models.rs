@@ -66,8 +66,9 @@ impl Direction {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MenuType {
+    #[default]
     Primary,
     Secondary,
 }
@@ -574,22 +575,60 @@ impl Default for AppearanceSettings {
     }
 }
 
-/// Countdown/kickoff warning thresholds on the Status overlay.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_vignette_duration_ms() -> u64 {
+    3500
+}
+fn default_one_f32() -> f32 {
+    1.0
+}
+fn default_start_color() -> String {
+    "#facc15".to_string()
+}
+fn default_mid_color() -> String {
+    "#f97316".to_string()
+}
+fn default_end_color() -> String {
+    "#ef4444".to_string()
+}
+
+/// Countdown/kickoff warning thresholds on the Status overlay and tabbed-out monitor vignette.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KickoffWarningSettings {
     pub enabled: bool,
     pub warn_secs: u32,
     pub urgent_secs: u32,
+    #[serde(default = "default_true")]
+    pub vignette_enabled: bool,
+    #[serde(default = "default_vignette_duration_ms")]
+    pub vignette_duration_ms: u64,
+    #[serde(default = "default_one_f32")]
+    pub vignette_beat_hz: f32,
+    #[serde(default = "default_one_f32")]
+    pub vignette_intensity: f32,
+    #[serde(default = "default_one_f32")]
+    pub vignette_thickness: f32,
+    #[serde(default = "default_start_color")]
+    pub vignette_start_color: String,
+    #[serde(default = "default_mid_color")]
+    pub vignette_mid_color: String,
+    #[serde(default = "default_end_color")]
+    pub vignette_end_color: String,
+    #[serde(default = "default_true")]
+    pub vignette_play_chime: bool,
 }
 
 impl KickoffWarningSettings {
-    /// Ensures `warn_secs >= 2` and `urgent_secs < warn_secs` so the UI never has overlapping phases.
+    /// Ensures `warn_secs >= 2`, `urgent_secs < warn_secs`, and vignette parameters stay in safe ranges.
     pub fn clamp(&mut self) {
         self.warn_secs = self.warn_secs.max(2);
         if self.urgent_secs >= self.warn_secs {
             self.urgent_secs = self.warn_secs - 1;
         }
+        self.vignette_duration_ms = self.vignette_duration_ms.clamp(1500, 10_000);
+        self.vignette_beat_hz = self.vignette_beat_hz.clamp(0.5, 4.0);
+        self.vignette_intensity = self.vignette_intensity.clamp(0.25, 2.0);
+        self.vignette_thickness = self.vignette_thickness.clamp(0.5, 2.5);
     }
 }
 
@@ -599,6 +638,15 @@ impl Default for KickoffWarningSettings {
             enabled: true,
             warn_secs: 30,
             urgent_secs: 10,
+            vignette_enabled: true,
+            vignette_duration_ms: default_vignette_duration_ms(),
+            vignette_beat_hz: 1.0,
+            vignette_intensity: 1.0,
+            vignette_thickness: 1.0,
+            vignette_start_color: default_start_color(),
+            vignette_mid_color: default_mid_color(),
+            vignette_end_color: default_end_color(),
+            vignette_play_chime: true,
         }
     }
 }
@@ -639,6 +687,8 @@ pub struct ApplicationSettings {
     pub scoreboard: ScoreboardSettings,
     #[serde(default)]
     pub kickoff_warning: KickoffWarningSettings,
+    #[serde(default)]
+    pub active_menu: MenuType,
     pub session_counter: SessionCounterState,
 }
 
@@ -683,6 +733,7 @@ impl Default for ApplicationSettings {
             loopback_meter: LoopbackMeterSettings::default(),
             scoreboard: ScoreboardSettings::default(),
             kickoff_warning: KickoffWarningSettings::default(),
+            active_menu: MenuType::Primary,
             session_counter: SessionCounterState::default(),
         }
     }
@@ -1010,6 +1061,7 @@ mod tests {
             enabled: true,
             warn_secs: 15,
             urgent_secs: 20,
+            ..Default::default()
         };
         kw.clamp();
         assert_eq!(kw.warn_secs, 15);
@@ -1019,6 +1071,7 @@ mod tests {
             enabled: true,
             warn_secs: 0,
             urgent_secs: 5,
+            ..Default::default()
         };
         tiny.clamp();
         assert_eq!(tiny.warn_secs, 2);

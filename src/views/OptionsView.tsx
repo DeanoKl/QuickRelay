@@ -151,7 +151,14 @@ function ScoreboardPanel({ settings, onUpdate }: Props) {
       )}
       {live?.reading?.detected && (
         <p style={{ fontSize: "12px", margin: "6px 0 0", color: "var(--text-secondary)" }}>
-          Live: {live.reading.score} : {live.reading.opponent_score}
+          Live:{" "}
+          <strong style={{ color: live.reading.score_color ?? "var(--accent-cyan)" }}>
+            {live.reading.score}
+          </strong>{" "}
+          :{" "}
+          <strong style={{ color: live.reading.opponent_score_color ?? "var(--accent-amber)" }}>
+            {live.reading.opponent_score}
+          </strong>
           {live.reading.clock_secs !== null && ` with ${formatClock(live.reading.clock_secs)} left`}
         </p>
       )}

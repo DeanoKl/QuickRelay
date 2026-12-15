@@ -5,6 +5,7 @@ import type {
   ChatChannel,
   ControllerInfo,
   GameProfile,
+  KickoffAlertPayload,
   LogEntry,
   OverlaySettings,
   Preset,
@@ -83,5 +84,7 @@ export const api = {
 
   getLogs: () => invoke<LogEntry[]>("get_logs"),
   clearLogs: () => invoke<void>("clear_logs"),
+  getKickoffAlert: () => invoke<KickoffAlertPayload>("get_kickoff_alert"),
+  testKickoffVignette: () => invoke<void>("test_kickoff_vignette"),
 };
 

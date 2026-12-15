@@ -14,13 +14,19 @@ use std::sync::Arc;
 ///
 /// Reserved future stage (`SCOREBOARD_STAGE_NOTE`): once OCR supports player nameplates,
 /// `ScoreboardReading` will gain `pub player: Option<String>` to power a `{player}` slot token.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScoreboardReading {
     pub detected: bool,
     pub score: Option<u32>,
     pub opponent_score: Option<u32>,
     /// Seconds left on the match clock.
     pub clock_secs: Option<u32>,
+    /// Sampled `#RRGGBB` team panel color for the left (`score`) side.
+    #[serde(default)]
+    pub score_color: Option<String>,
+    /// Sampled `#RRGGBB` team panel color for the right (`opponent_score`) side.
+    #[serde(default)]
+    pub opponent_score_color: Option<String>,
 }
 
 /// Last good reading, shared with the template expansion and the Options page.
@@ -66,7 +72,7 @@ pub fn live_reading() -> Option<ScoreboardReading> {
 
 /// What the Options page shows: the last reading plus how the last capture went.
 pub fn status() -> ScoreboardState {
-    let reading = LIVE.lock().ok().and_then(|slot| slot.as_ref().map(|(r, _)| *r));
+    let reading = LIVE.lock().ok().and_then(|slot| slot.as_ref().map(|(r, _)| r.clone()));
     let last_error = ERRORS.lock().ok().and_then(|e| e.clone());
     ScoreboardState { reading, last_error }
 }
@@ -93,46 +99,154 @@ pub fn spawn_sampler(
     std::thread::spawn(move || {
         let mut tracker = MatchTracker::default();
         let mut last_emitted: Option<ScoreboardReading> = None;
-        let mut emit_if_changed = |reading: ScoreboardReading| {
-            if last_emitted != Some(reading) {
-                last_emitted = Some(reading);
+        let mut emit_if_changed = |reading: &ScoreboardReading| {
+            if last_emitted.as_ref() != Some(reading) {
+                last_emitted = Some(reading.clone());
                 let _ = app.emit("quickrelay://scoreboard-updated", reading);
             }
         };
         loop {
-            let config = settings
+            let (config, process_names, kickoff_enabled) = settings
                 .lock()
-                .map(|g| g.scoreboard.clone())
-                .unwrap_or_default();
+                .map(|g| {
+                    let procs = g
+                        .game_profiles
+                        .iter()
+                        .find(|p| p.id == g.active_game_profile_id)
+                        .or_else(|| g.game_profiles.first())
+                        .map(|p| p.process_names.clone())
+                        .unwrap_or_default();
+                    (g.scoreboard.clone(), procs, g.kickoff_warning.enabled)
+                })
+                .unwrap_or_else(|_| (ScoreboardSettings::default(), Vec::new(), true));
             if !config.enabled || config.width <= 0 || config.height <= 0 {
                 // Nothing to read: let the tokens fall back to the manual counter.
                 set_error(None);
                 let blank = ScoreboardReading::default();
-                publish(blank);
-                emit_if_changed(blank);
+                publish(blank.clone());
+                emit_if_changed(&blank);
                 tracker = MatchTracker::default();
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 continue;
             }
             #[cfg(windows)]
             {
-                match read_scoreboard(&config) {
-                    Some(reading) => {
-                        set_error(None);
-                        publish(reading);
-                        emit_if_changed(reading);
-                        // A finished match resets the per-match tally the tokens read from.
-                        let _ = tracker.observe(&reading);
+                let mut wgc_slot: Option<crate::wgc_capture::WgcSession> = None;
+                let mut alert_tracker = KickoffAlertTracker::default();
+                let mut vignette_until: Option<std::time::Instant> = None;
+                // Re-read settings inside the inner Windows loop below.
+                let _ = (&config, &process_names, kickoff_enabled);
+                loop {
+                    let (cfg, procs, kw_cfg, sounds_cfg) = settings
+                        .lock()
+                        .map(|g| {
+                            let procs = g
+                                .game_profiles
+                                .iter()
+                                .find(|p| p.id == g.active_game_profile_id)
+                                .or_else(|| g.game_profiles.first())
+                                .map(|p| p.process_names.clone())
+                                .unwrap_or_default();
+                            (
+                                g.scoreboard.clone(),
+                                procs,
+                                g.kickoff_warning.clone(),
+                                g.sounds.clone(),
+                            )
+                        })
+                        .unwrap_or_else(|_| {
+                            (
+                                ScoreboardSettings::default(),
+                                Vec::new(),
+                                crate::models::KickoffWarningSettings::default(),
+                                crate::models::SoundSettings::default(),
+                            )
+                        });
+                    if !cfg.enabled || cfg.width <= 0 || cfg.height <= 0 {
+                        drop(wgc_slot.take());
+                        if vignette_until.take().is_some() {
+                            crate::overlay_win32::clear_kickoff_vignette(&app);
+                        }
+                        break;
                     }
-                    None => set_error(Some("Could not capture the scoreboard region".to_string())),
+
+                    let game_info = crate::sender_win32::find_game_window(&procs);
+                    let fg_hwnd = crate::sender_win32::foreground_window_handle();
+                    let game_focused = game_info
+                        .map(|info| info.hwnd == fg_hwnd)
+                        .unwrap_or(false);
+
+                    let captured = if game_focused {
+                        wgc_slot = None;
+                        read_scoreboard(&cfg)
+                    } else if let Some(info) = game_info {
+                        if wgc_slot.as_ref().map(|s| s.hwnd()) != Some(info.hwnd) {
+                            wgc_slot = crate::wgc_capture::WgcSession::new(info.hwnd);
+                        }
+                        let wgc_reading = wgc_slot.as_mut().and_then(|session| {
+                            let rel_x = cfg.x - info.rect.0;
+                            let rel_y = cfg.y - info.rect.1;
+                            let (luma, bgra, w, h) =
+                                session.capture_frame(rel_x, rel_y, cfg.width, cfg.height)?;
+                            Some(read_scoreboard_from_frame(&luma, Some(&bgra), w, h))
+                        });
+                        wgc_reading.or_else(|| read_scoreboard(&cfg))
+                    } else {
+                        wgc_slot = None;
+                        None
+                    };
+
+                    match captured {
+                        Some(reading) => {
+                            set_error(None);
+                            publish(reading.clone());
+                            emit_if_changed(&reading);
+                            let _ = tracker.observe(&reading);
+                            if kw_cfg.enabled
+                                && kw_cfg.vignette_enabled
+                                && alert_tracker.observe(&reading, game_focused)
+                            {
+                                if let Some(info) = game_info {
+                                    crate::overlay_win32::trigger_kickoff_vignette(
+                                        &app,
+                                        info.monitor_rect,
+                                        &kw_cfg,
+                                    );
+                                    if kw_cfg.vignette_play_chime {
+                                        crate::audio::play_native_chime(
+                                            crate::models::ChimeKind::AppEnabled,
+                                            &sounds_cfg,
+                                        );
+                                    }
+                                    vignette_until = Some(
+                                        std::time::Instant::now()
+                                            + std::time::Duration::from_millis(
+                                                kw_cfg.vignette_duration_ms + 120,
+                                            ),
+                                    );
+                                }
+                            }
+                        }
+                        None => set_error(Some("Could not capture the scoreboard region".to_string())),
+                    }
+
+                    if let Some(until) = vignette_until {
+                        if game_focused || std::time::Instant::now() >= until {
+                            vignette_until = None;
+                            crate::overlay_win32::clear_kickoff_vignette(&app);
+                        }
+                    }
+
+                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
+                continue;
             }
             #[cfg(not(windows))]
             {
                 let _ = &mut emit_if_changed;
                 set_error(Some("Scoreboard reading is only available on Windows".to_string()));
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
         }
     });
 }
@@ -175,6 +289,46 @@ pub enum MatchEvent {
     Ended(MatchSummary),
 }
 
+
+/// Detects when a match/kickoff starts while the user is tabbed out of the game.
+#[derive(Debug, Default)]
+pub struct KickoffAlertTracker {
+    was_detected: bool,
+    absent_ticks: u32,
+    last_clock: Option<u32>,
+}
+
+impl KickoffAlertTracker {
+    /// Minimum consecutive non-detected ticks (~0.5s at 4 Hz) before a re-appearing scoreboard
+    /// counts as a fresh kickoff (e.g. after menu or skipped goal replay).
+    const MIN_ABSENT_TICKS: u32 = 2;
+
+    pub fn observe(&mut self, reading: &ScoreboardReading, game_focused: bool) -> bool {
+        if game_focused {
+            self.was_detected = reading.detected;
+            self.absent_ticks = 0;
+            if reading.detected {
+                self.last_clock = reading.clock_secs;
+            }
+            return false;
+        }
+        if !reading.detected {
+            self.was_detected = false;
+            self.absent_ticks = self.absent_ticks.saturating_add(1);
+            return false;
+        }
+        let clock_jumped_up = match (self.last_clock, reading.clock_secs) {
+            (Some(prev), Some(curr)) => curr > prev + 2,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        let appeared_after_gap = !self.was_detected && self.absent_ticks >= Self::MIN_ABSENT_TICKS;
+        self.was_detected = true;
+        self.absent_ticks = 0;
+        self.last_clock = reading.clock_secs;
+        appeared_after_gap || clock_jumped_up
+    }
+}
 
 /// A match clock never shows more than this: 5 minutes plus overtime headroom.
 pub const MAX_PLAUSIBLE_CLOCK: u32 = 900;
@@ -587,7 +741,7 @@ fn otsu_level(samples: &[u8]) -> Option<u8> {
     let mut weight_bg = 0f64;
     let mut sum_bg = 0f64;
     let mut best = -1f64;
-    let mut best_t = min as usize;
+    let mut best_mid = min as f64;
     for (t, &count) in hist.iter().enumerate().take(255) {
         weight_bg += count as f64;
         if weight_bg == 0.0 {
@@ -603,17 +757,27 @@ fn otsu_level(samples: &[u8]) -> Option<u8> {
         let between = weight_bg * weight_fg * (mean_bg - mean_fg) * (mean_bg - mean_fg);
         if between > best {
             best = between;
-            best_t = t;
+            best_mid = (mean_bg + mean_fg) * 0.5;
         }
     }
-    Some(best_t as u8)
+    Some(best_mid.round() as u8)
 }
 
-/// Thresholds one box of raw luma and returns its ink blobs in box-local coordinates.
-///
-/// The threshold is measured inside the box rather than over the whole capture: a score sits on a
-/// bright panel while the clock sits on the dark HUD, so one global level cannot serve both.
-fn ink_blobs_in_area(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Vec<Blob> {
+/// Returns `true` when the background (median pixel) is brighter than the Otsu threshold `level`.
+fn is_dark_on_light(samples: &[u8], level: u8) -> bool {
+    if samples.is_empty() {
+        return false;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    sorted[sorted.len() / 2] > level
+}
+
+fn ink_blobs_in_area_with(
+    crop: &Crop<'_>,
+    area: (usize, usize, usize, usize),
+    allow_dark_on_light: bool,
+) -> Vec<Blob> {
     if crop.width == 0 || crop.height == 0 {
         return Vec::new();
     }
@@ -631,13 +795,18 @@ fn ink_blobs_in_area(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Vec
     let Some(level) = otsu_level(&samples) else {
         return Vec::new();
     };
+    let dark_on_light = allow_dark_on_light && is_dark_on_light(&samples, level);
     let mut mask = vec![false; width * height];
     for (i, v) in samples.into_iter().enumerate() {
-        if v > level {
+        if if dark_on_light { v < level } else { v > level } {
             mask[i] = true;
         }
     }
     find_blobs(&mask, width, height, 1)
+}
+
+fn ink_blobs_in_area(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Vec<Blob> {
+    ink_blobs_in_area_with(crop, area, false)
 }
 
 fn clamp_area(
@@ -660,11 +829,19 @@ fn clamp_area(
 /// single-stroke font (where `0` is six strokes around an empty middle) and on filled bars alike,
 /// because only the topology of the segments is compared.
 pub fn read_digit(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Option<u32> {
+    read_digit_with_polarity(crop, area, false)
+}
+
+fn read_digit_with_polarity(
+    crop: &Crop<'_>,
+    area: (usize, usize, usize, usize),
+    allow_dark_on_light: bool,
+) -> Option<u32> {
     let (x0, y0, x1, y1) = area;
     if x1 <= x0 || y1 <= y0 + 4 || x1 >= crop.width || y1 >= crop.height {
         return None;
     }
-    let blobs = ink_blobs_in_area(crop, area);
+    let blobs = ink_blobs_in_area_with(crop, area, allow_dark_on_light);
     if blobs.is_empty() {
         return None;
     }
@@ -854,16 +1031,6 @@ pub fn read_clock(crop: &Crop<'_>, area: (usize, usize, usize, usize), layout: S
 }
 
 
-/// Grabs `w x h` at physical screen `(x, y)` as 8-bit luminance.
-#[cfg(windows)]
-fn capture_luma(x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, usize, usize)> {
-    capture_luma_hiding_cursor(x, y, w, h, false)
-}
-
-/// Grabs the screen region, optionally leaving the mouse pointer out of the picture.
-///
-/// The pointer blinks while a capture is pending, which would otherwise appear in a saved preview
-/// as a stray arrow next to a score. The flag is restored right after the copy.
 #[cfg(windows)]
 pub fn capture_luma_hiding_cursor(
     x: i32,
@@ -872,13 +1039,24 @@ pub fn capture_luma_hiding_cursor(
     h: i32,
     hide_cursor: bool,
 ) -> Option<(Vec<u8>, usize, usize)> {
+    let (luma, _, w, h) = capture_frame_hiding_cursor(x, y, w, h, hide_cursor)?;
+    Some((luma, w, h))
+}
+
+/// Grabs the screen region as `(luma, bgra, width, height)`, optionally hiding the mouse pointer.
+#[cfg(windows)]
+fn capture_frame_hiding_cursor(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    hide_cursor: bool,
+) -> Option<(Vec<u8>, Vec<u8>, usize, usize)> {
     if w <= 0 || h <= 0 || w > 4096 || h > 2048 {
         return None;
     }
-    // `ShowCursor` counts calls rather than setting a flag, so a capture that hides its own
-    // pointer must hide it exactly as far as this call needs and no further.
     let restore = if hide_cursor { hide_pointer() } else { None };
-    let result = grab_luma(x, y, w, h);
+    let result = grab_frame(x, y, w, h);
     if let Some(steps) = restore {
         show_pointer(steps);
     }
@@ -909,9 +1087,9 @@ fn show_pointer(steps: i32) {
     }
 }
 
-/// Copies the screen region into an 8-bit luminance buffer.
+/// Copies the screen region into `(luma, bgra, width, height)`.
 #[cfg(windows)]
-fn grab_luma(x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, usize, usize)> {
+fn grab_frame(x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, Vec<u8>, usize, usize)> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
@@ -966,7 +1144,7 @@ fn grab_luma(x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, usize, usize)> 
         if lines == 0 {
             return None;
         }
-        Some((bgra_to_luma(&pixels), w as usize, h as usize))
+        Some((bgra_to_luma(&pixels), pixels, w as usize, h as usize))
     }
 }
 
@@ -983,14 +1161,16 @@ fn bgra_to_luma(bgra: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Reads the scoreboard once. `region` is the clock band in physical screen pixels; the two score
-/// glyphs sit at the ends of the same band, which is how the game draws its HUD.
-#[cfg(windows)]
-pub fn read_scoreboard(region: &ScoreboardSettings) -> Option<ScoreboardReading> {
-    let (luma, w, h) = capture_luma(region.x, region.y, region.width, region.height)?;
-    let crop = Crop::frame(&luma, w, h);
+/// Recognizes clock and scores from a luminance buffer (and optional BGRA pixels for team colors).
+pub fn read_scoreboard_from_frame(
+    luma: &[u8],
+    bgra: Option<&[u8]>,
+    w: usize,
+    h: usize,
+) -> ScoreboardReading {
+    let crop = Crop::frame(luma, w, h);
     let Some(clock_box) = locate_clock(&crop) else {
-        return Some(ScoreboardReading::default());
+        return ScoreboardReading::default();
     };
     let (cx0, cy0, cx1, cy1) = clock_box;
 
@@ -1004,16 +1184,90 @@ pub fn read_scoreboard(region: &ScoreboardSettings) -> Option<ScoreboardReading>
 
     // The scores sit in the frames either side of the clock, on the same band. They are found as
     // the glyphs between the clock and the edge of the board, nearest the clock first.
-    let score = read_score_next_to(&crop, clock_box, true);
-    let opponent = read_score_next_to(&crop, clock_box, false);
+    let left_hit = read_score_box_next_to(&crop, clock_box, true);
+    let right_hit = read_score_box_next_to(&crop, clock_box, false);
+    let score = left_hit.map(|(v, _)| v);
+    let opponent = right_hit.map(|(v, _)| v);
+    let score_color = bgra.and_then(|px| left_hit.and_then(|(_, b)| sample_panel_color(px, luma, w, h, b)));
+    let opponent_score_color =
+        bgra.and_then(|px| right_hit.and_then(|(_, b)| sample_panel_color(px, luma, w, h, b)));
 
     let detected = clock.is_some() && score.is_some() && opponent.is_some();
-    Some(ScoreboardReading {
+    ScoreboardReading {
         detected,
         score,
         opponent_score: opponent,
         clock_secs: clock,
-    })
+        score_color,
+        opponent_score_color,
+    }
+}
+
+/// Recognizes clock and scores from an 8-bit luminance buffer.
+pub fn read_scoreboard_from_luma(luma: &[u8], w: usize, h: usize) -> ScoreboardReading {
+    read_scoreboard_from_frame(luma, None, w, h)
+}
+
+/// Samples the median background RGB around a score digit box as `#RRGGBB`, excluding the digit strokes.
+fn sample_panel_color(
+    bgra: &[u8],
+    luma: &[u8],
+    w: usize,
+    h: usize,
+    box_: (usize, usize, usize, usize),
+) -> Option<String> {
+    if w == 0 || h == 0 || bgra.len() < w * h * 4 || luma.len() < w * h {
+        return None;
+    }
+    let pad = 6usize;
+    let x0 = box_.0.saturating_sub(pad);
+    let y0 = box_.1.saturating_sub(pad);
+    let x1 = (box_.2 + pad).min(w - 1);
+    let y1 = (box_.3 + pad).min(h - 1);
+
+    let mut samples = Vec::with_capacity((x1 - x0 + 1) * (y1 - y0 + 1));
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            samples.push(luma[y * w + x]);
+        }
+    }
+    let level = otsu_level(&samples);
+    let dark_on_light = level.map(|lvl| is_dark_on_light(&samples, lvl)).unwrap_or(false);
+
+    let (mut rs, mut gs, mut bs) = (Vec::new(), Vec::new(), Vec::new());
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let idx = y * w + x;
+            let v = luma[idx];
+            if let Some(lvl) = level {
+                let is_fg = if dark_on_light { v < lvl } else { v > lvl };
+                if is_fg {
+                    continue;
+                }
+            }
+            let p = idx * 4;
+            bs.push(bgra[p]);
+            gs.push(bgra[p + 1]);
+            rs.push(bgra[p + 2]);
+        }
+    }
+    if rs.is_empty() {
+        return None;
+    }
+    rs.sort_unstable();
+    gs.sort_unstable();
+    bs.sort_unstable();
+    let mid = rs.len() / 2;
+    Some(format!("#{:02x}{:02x}{:02x}", rs[mid], gs[mid], bs[mid]))
+}
+
+/// Reads the scoreboard once. `region` is the clock band in physical screen pixels; the two score
+/// glyphs sit at the ends of the same band, which is how the game draws its HUD.
+#[cfg(windows)]
+pub fn read_scoreboard(region: &ScoreboardSettings) -> Option<ScoreboardReading> {
+    let (luma, bgra, w, h) =
+        capture_frame_hiding_cursor(region.x, region.y, region.width, region.height, false)?;
+    Some(read_scoreboard_from_frame(&luma, Some(&bgra), w, h))
 }
 
 /// Smooths a frame with a box mean of radius `r`, using a summed-area table.
@@ -1049,6 +1303,10 @@ fn box_mean(src: &[f32], width: usize, height: usize, r: usize) -> Vec<f32> {
 /// surroundings. Strokes are the top fraction of that local contrast, so white HUD lines survive
 /// on both the dark centre and the coloured score panels while the panels themselves drop out.
 fn local_stroke_mask(crop: &Crop<'_>) -> Vec<bool> {
+    local_stroke_mask_with(crop, false)
+}
+
+fn local_stroke_mask_with(crop: &Crop<'_>, bidirectional: bool) -> Vec<bool> {
     let (w, h) = (crop.width, crop.height);
     if w == 0 || h == 0 {
         return Vec::new();
@@ -1064,7 +1322,8 @@ fn local_stroke_mask(crop: &Crop<'_>) -> Vec<bool> {
     let local = box_mean(&smooth, w, h, radius);
     let mut lift = vec![0f32; w * h];
     for i in 0..w * h {
-        lift[i] = (smooth[i] - local[i]).max(0.0);
+        let diff = smooth[i] - local[i];
+        lift[i] = if bidirectional { diff.abs() } else { diff.max(0.0) };
     }
     let mut sorted = lift.clone();
     sorted.sort_unstable_by(f32::total_cmp);
@@ -1076,19 +1335,25 @@ fn local_stroke_mask(crop: &Crop<'_>) -> Vec<bool> {
     lift.into_iter().map(|v| v >= threshold).collect()
 }
 
-/// Reads the score on one side of the clock: the nearest digit-shaped glyph outward from it.
-///
-/// Scores are drawn larger than the clock and sit in panels that extend above and below the clock
-/// band, so the search is over connected glyphs rather than columns clipped to the clock's rows.
 pub fn read_score_next_to(
     crop: &Crop<'_>,
     clock: (usize, usize, usize, usize),
     left: bool,
 ) -> Option<u32> {
+    read_score_box_next_to(crop, clock, left).map(|(v, _)| v)
+}
+
+/// Reads the score and its tight bounding box on one side of the clock.
+/// Supports both light-on-dark and dark-on-light team panels (e.g. black digits on yellow).
+fn read_score_box_next_to(
+    crop: &Crop<'_>,
+    clock: (usize, usize, usize, usize),
+    left: bool,
+) -> Option<(u32, (usize, usize, usize, usize))> {
     let (cx0, cy0, cx1, cy1) = clock;
     let clock_height = (cy1 - cy0 + 1) as f32;
     let clock_center_y = (cy0 + cy1) as f32 / 2.0;
-    let mask = local_stroke_mask(crop);
+    let mask = local_stroke_mask_with(crop, true);
     let blobs = find_blobs(&mask, crop.width, crop.height, 8);
     let mut candidates: Vec<Blob> = blobs
         .into_iter()
@@ -1123,8 +1388,8 @@ pub fn read_score_next_to(
         da.cmp(&db)
     });
     candidates.into_iter().find_map(|b| {
-        // The box is the glyph's own extent, which may be taller than the clock band.
-        read_digit(crop, (b.x0, b.y0, b.x1, b.y1))
+        let box_ = (b.x0, b.y0, b.x1, b.y1);
+        read_digit_with_polarity(crop, box_, true).map(|v| (v, box_))
     })
 }
 
@@ -1741,5 +2006,93 @@ mod tests {
             adler32(&raw),
             "checksum covers the filtered rows"
         );
+    }
+
+    #[test]
+    fn kickoff_alert_triggers_only_when_unfocused_after_gap_or_reset() {
+        let mut tracker = KickoffAlertTracker::default();
+        let blank = ScoreboardReading::default();
+        let live = ScoreboardReading {
+            detected: true,
+            score: Some(0),
+            opponent_score: Some(0),
+            clock_secs: Some(300),
+            ..Default::default()
+        };
+        // Never triggers while game is focused.
+        assert!(!tracker.observe(&live, true));
+        // Tabbed out for 2 absent ticks (replay / menu) then scoreboard reappears -> triggers!
+        for _ in 0..2 {
+            assert!(!tracker.observe(&blank, false));
+        }
+        assert!(tracker.observe(&live, false));
+        // Subsequent steady ticks do not re-trigger.
+        assert!(!tracker.observe(&live, false));
+        // Second kickoff after another 2-tick goal/replay gap -> triggers again!
+        for _ in 0..2 {
+            assert!(!tracker.observe(&blank, false));
+        }
+        assert!(tracker.observe(&live, false));
+    }
+
+    #[test]
+    fn dark_score_on_bright_yellow_panel_and_colors_are_read() {
+        // Synthetic 420x80 scoreboard: blue left panel (#3366f5) with white `0`,
+        // dark center (#181a20) with white `1:04`, yellow right panel (#e8eb24) with black `2`.
+        let (w, h) = (560usize, 90usize);
+        let mut bgra = vec![0u8; w * h * 4];
+        let paint_rect = |buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, rgb: [u8; 3]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y * w + x) * 4;
+                    buf[i] = rgb[2];
+                    buf[i + 1] = rgb[1];
+                    buf[i + 2] = rgb[0];
+                    buf[i + 3] = 255;
+                }
+            }
+        };
+        paint_rect(&mut bgra, 0, 0, 180, h, [0x33, 0x66, 0xf5]);
+        paint_rect(&mut bgra, 180, 0, 380, h, [0x18, 0x1a, 0x20]);
+        paint_rect(&mut bgra, 380, 0, w, h, [0xe8, 0xeb, 0x24]);
+        paint_rect(&mut bgra, 264, 35, 267, 39, [255, 255, 255]);
+        paint_rect(&mut bgra, 264, 47, 267, 51, [255, 255, 255]);
+
+        let draw_glyph = |buf: &mut [u8], pattern: &str, ox: usize, oy: usize, gw: usize, gh: usize, rgb: [u8; 3]| {
+            let g = glyph_crop(pattern, gw, gh);
+            for y in 0..gh {
+                for x in 0..gw {
+                    if g[y * gw + x] > 0 {
+                        for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                            if x + dx < gw && y + dy < gh {
+                                let i = ((oy + y + dy) * w + (ox + x + dx)) * 4;
+                                buf[i] = rgb[2];
+                                buf[i + 1] = rgb[1];
+                                buf[i + 2] = rgb[0];
+                                buf[i + 3] = 255;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        // Left score `0` (white on blue)
+        draw_glyph(&mut bgra, CLOCK_DIGITS[0].0, 90, 16, 42, 58, [255, 255, 255]);
+        // Center clock `2:04` (white on dark)
+        draw_glyph(&mut bgra, CLOCK_DIGITS[2].0, 224, 26, 34, 38, [255, 255, 255]);
+        draw_glyph(&mut bgra, CLOCK_DIGITS[0].0, 273, 26, 34, 38, [255, 255, 255]);
+        draw_glyph(&mut bgra, CLOCK_DIGITS[4].0, 312, 26, 34, 38, [255, 255, 255]);
+        // Right score `2` (dark black on bright yellow)
+        draw_glyph(&mut bgra, CLOCK_DIGITS[2].0, 430, 16, 42, 58, [18, 18, 18]);
+
+        let luma = bgra_to_luma(&bgra);
+        let reading = read_scoreboard_from_frame(&luma, Some(&bgra), w, h);
+        assert_eq!(reading.clock_secs, Some(124));
+        assert_eq!(reading.score, Some(0));
+        assert_eq!(reading.opponent_score, Some(2));
+        assert!(reading.detected);
+        assert_eq!(reading.score_color.as_deref(), Some("#3366f5"));
+        assert_eq!(reading.opponent_score_color.as_deref(), Some("#e8eb24"));
     }
 }
