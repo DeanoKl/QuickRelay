@@ -83,6 +83,10 @@ Just want to build the UI (no desktop app)? `npm run build` writes it to `dist\`
 
 **Portable mode:** put an empty file named `portable.flag` next to `quickrelay.exe` to keep all presets and settings in a `data\` folder beside it instead of `%APPDATA%`, so you can run it from a USB stick.
 
+## Contributors
+
+- [Checkontator](https://github.com/Checkontator)
+
 ## Disclaimers
 - **Non-Affiliation:** QuickRelay is an independent open-source project. It is not affiliated with, endorsed by, or associated with Psyonix, Epic Games, Rocket League, Sony Interactive Entertainment, PlayStation, Microsoft, or Xbox.
 - **Game Policies & Input Boundaries:** QuickRelay uses standard Windows `SendInput` OS keyboard events and foreground window checks only. Users are responsible for ensuring their use complies with the rules and terms of service of any game they play.
