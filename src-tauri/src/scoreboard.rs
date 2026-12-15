@@ -275,21 +275,20 @@ pub const SEGMENTS: [&str; 7] = [
 
 /// Canonical segment patterns, in the order `t, ur, lr, b, ll, ul, m`.
 ///
-/// Measured from real scoreboard frames, not from a generic seven-segment font. The clock draws
-/// the slant of the game's HUD: `4` keeps its bottom-left leg dark and `2` lights its upper-right
-/// stub, which a textbook pattern would get backwards. Digits not yet captured from a frame keep
-/// their textbook pattern and are corrected here when they are.
+/// The HUD draws plain seven-segment digits as thin strokes: `0` is its six outer segments and
+/// `4` lights the middle bar, just like the textbook patterns. The strokes are hollow-looking
+/// because each segment is a line, not a filled block.
 pub const CLOCK_DIGITS: [(&str, u8); 10] = [
     ("1111110", 0),
-    ("0100000", 1),
+    ("0110000", 1),
     ("1101101", 2),
     ("1111001", 3),
-    ("0110010", 4),
-    ("1101011", 5),
-    ("1101111", 6),
+    ("0110011", 4),
+    ("1011011", 5),
+    ("1011111", 6),
     ("1110000", 7),
     ("1111111", 8),
-    ("1110011", 9),
+    ("1111011", 9),
 ];
 
 /// Layout of the clock area, in pixels, measured from a reference frame.
@@ -442,139 +441,335 @@ impl<'a> Crop<'a> {
     }
 }
 
-/// Which edge of a digit box a stub is looked for on.
-#[derive(Debug, Clone, Copy)]
-enum StubSide {
-    Left,
-    Right,
+/// One connected group of ink pixels in a binary mask.
+#[derive(Clone, Debug)]
+struct Blob {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    area: usize,
+    /// Pixel indices into the mask this blob came from.
+    pixels: Vec<usize>,
 }
 
-/// Reads one clock digit inside `area` (x0, y0, x1, y1) and returns its value.
+impl Blob {
+    fn width(&self) -> usize {
+        self.x1 - self.x0 + 1
+    }
+    fn height(&self) -> usize {
+        self.y1 - self.y0 + 1
+    }
+    fn center_y(&self) -> f32 {
+        (self.y0 + self.y1) as f32 / 2.0
+    }
+    fn fill(&self) -> f32 {
+        self.area as f32 / (self.width() * self.height()) as f32
+    }
+}
+
+/// Connected 8-neighbour components of `mask`, row-major.
+fn find_blobs(mask: &[bool], width: usize, height: usize, min_area: usize) -> Vec<Blob> {
+    if width == 0 || height == 0 || mask.len() != width * height {
+        return Vec::new();
+    }
+    let mut seen = vec![false; mask.len()];
+    let mut out = Vec::new();
+    for start in 0..mask.len() {
+        if !mask[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![start];
+        let mut pixels = Vec::new();
+        let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0usize, 0usize);
+        while let Some(index) = stack.pop() {
+            let x = index % width;
+            let y = index / width;
+            pixels.push(index);
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                        continue;
+                    }
+                    let next = ny as usize * width + nx as usize;
+                    if mask[next] && !seen[next] {
+                        seen[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        if pixels.len() >= min_area {
+            out.push(Blob {
+                x0,
+                y0,
+                x1,
+                y1,
+                area: pixels.len(),
+                pixels,
+            });
+        }
+    }
+    out
+}
+
+/// Joins vertically separated pieces of one glyph when their columns overlap.
 ///
-/// Bars are detected first (rows where most of the box is lit), then the four corner stubs are
-/// probed between them. This tolerates the clock's italic slant and any HUD scale, because nothing
-/// depends on absolute pixel positions.
+/// A digit with a missing middle stroke (`0`, `7`, `1`) can split into an upper and a lower piece
+/// in a strict binary mask. They share the same columns, while neighbouring digits and the colon
+/// never do, so merging by column overlap rebuilds whole glyphs without joining adjacent digits.
+fn merge_by_column_overlap(mut blobs: Vec<Blob>) -> Vec<Blob> {
+    blobs.sort_by_key(|b| (b.x0, b.x1));
+    let mut out: Vec<Blob> = Vec::new();
+    for b in blobs {
+        if let Some(host) = out.iter_mut().find(|m| b.x0 <= m.x1 && m.x0 <= b.x1) {
+            host.x0 = host.x0.min(b.x0);
+            host.y0 = host.y0.min(b.y0);
+            host.x1 = host.x1.max(b.x1);
+            host.y1 = host.y1.max(b.y1);
+            host.area += b.area;
+            host.pixels.extend(b.pixels);
+        } else {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// Otsu's threshold for a set of luma samples, or `None` for a flat/blank area.
+fn otsu_level(samples: &[u8]) -> Option<u8> {
+    if samples.is_empty() {
+        return None;
+    }
+    let min = *samples.iter().min()?;
+    let max = *samples.iter().max()?;
+    if max.saturating_sub(min) < 24 {
+        return None;
+    }
+    let mut hist = [0u32; 256];
+    for v in samples {
+        hist[*v as usize] += 1;
+    }
+    let total = samples.len() as f64;
+    let mut sum_all = 0f64;
+    for (level, count) in hist.iter().enumerate() {
+        sum_all += level as f64 * *count as f64;
+    }
+    let mut weight_bg = 0f64;
+    let mut sum_bg = 0f64;
+    let mut best = -1f64;
+    let mut best_t = min as usize;
+    for t in 0..255usize {
+        weight_bg += hist[t] as f64;
+        if weight_bg == 0.0 {
+            continue;
+        }
+        let weight_fg = total - weight_bg;
+        if weight_fg == 0.0 {
+            break;
+        }
+        sum_bg += t as f64 * hist[t] as f64;
+        let mean_bg = sum_bg / weight_bg;
+        let mean_fg = (sum_all - sum_bg) / weight_fg;
+        let between = weight_bg * weight_fg * (mean_bg - mean_fg) * (mean_bg - mean_fg);
+        if between > best {
+            best = between;
+            best_t = t;
+        }
+    }
+    Some(best_t as u8)
+}
+
+/// Thresholds one box of raw luma and returns its ink blobs in box-local coordinates.
+///
+/// The threshold is measured inside the box rather than over the whole capture: a score sits on a
+/// bright panel while the clock sits on the dark HUD, so one global level cannot serve both.
+fn ink_blobs_in_area(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Vec<Blob> {
+    if crop.width == 0 || crop.height == 0 {
+        return Vec::new();
+    }
+    let Some((x0, y0, x1, y1)) = clamp_area(crop, area) else {
+        return Vec::new();
+    };
+    let width = x1 - x0 + 1;
+    let height = y1 - y0 + 1;
+    let mut samples = Vec::with_capacity(width * height);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            samples.push(crop.at(x, y).unwrap_or(0));
+        }
+    }
+    let Some(level) = otsu_level(&samples) else {
+        return Vec::new();
+    };
+    let mut mask = vec![false; width * height];
+    for (i, v) in samples.into_iter().enumerate() {
+        if v > level {
+            mask[i] = true;
+        }
+    }
+    find_blobs(&mask, width, height, 1)
+}
+
+fn clamp_area(
+    crop: &Crop<'_>,
+    area: (usize, usize, usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let (x0, y0, x1, y1) = area;
+    if x0 >= crop.width || y0 >= crop.height {
+        return None;
+    }
+    let x1 = x1.min(crop.width - 1);
+    let y1 = y1.min(crop.height - 1);
+    (x1 >= x0 && y1 >= y0).then_some((x0, y0, x1, y1))
+}
+
+/// Reads one seven-segment digit inside `area`, in any HUD scale.
+///
+/// Each segment is probed as a band of the glyph's own tight bounding box: horizontal bars across
+/// the centre, vertical strokes along the left and right edges. This works on the game's thin
+/// single-stroke font (where `0` is six strokes around an empty middle) and on filled bars alike,
+/// because only the topology of the segments is compared.
 pub fn read_digit(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Option<u32> {
     let (x0, y0, x1, y1) = area;
-    if x1 <= x0 + 2 || y1 <= y0 + 4 || x1 >= crop.width || y1 >= crop.height {
+    if x1 <= x0 || y1 <= y0 + 4 || x1 >= crop.width || y1 >= crop.height {
         return None;
     }
-    // A digit's own box is nearly all ink and panel, so its level is measured locally: the frame
-    // around it is far brighter than the board and would hide the strokes entirely. The box that
-    // matters is the columns the glyph occupies, not the rows it is asked to fill: a clock's band
-    // is mostly empty space between the glyphs.
-    let level = crop.box_ink_level(area);
-    let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v >= level).unwrap_or(false);
-    let width = x1 - x0 + 1;
-
-    // A horizontal stroke is an unbroken run covering the middle of the glyph. A third of the
-    // width catches the bars of "4" (which stop short of the outer stubs) without mistaking a
-    // single stroke column for a bar.
-    let mut groups: Vec<(usize, usize)> = Vec::new();
-    let mut reaches: Vec<usize> = Vec::new();
-    for y in y0..=y1 {
-        let mut best = (0usize, 0usize);
-        let mut run_start: Option<usize> = None;
-        for x in x0..=x1 + 1 {
-            let on = x <= x1 && lit(x, y);
-            match (on, run_start) {
-                (true, None) => run_start = Some(x),
-                (false, Some(start)) => {
-                    if x - start > best.1.saturating_sub(best.0) {
-                        best = (start, x - 1);
-                    }
-                    run_start = None;
-                }
-                _ => {}
-            }
-        }
-        let longest = if best.1 >= best.0 { best.1 - best.0 + 1 } else { 0 };
-        if longest * 100 >= width * 34 {
-            if groups.last().map(|(_, prev)| *prev + 1 != y).unwrap_or(true) {
-                groups.push((y, y));
-                reaches.push(longest);
-            } else if let Some(last) = groups.last_mut() {
-                last.1 = y;
-                if let Some(reach) = reaches.last_mut() {
-                    *reach = (*reach).max(longest);
-                }
+    let blobs = ink_blobs_in_area(crop, area);
+    if blobs.is_empty() {
+        return None;
+    }
+    // A digit can be split into pieces: `0` and `7` have a gap where a missing middle segment
+    // would join their upper and lower halves. Keep every substantial piece of the glyph, but drop
+    // tiny stray specks, then take their combined bounding box.
+    let largest = blobs.iter().map(|b| b.area).max()?;
+    let glyph_parts: Vec<Blob> = blobs
+        .into_iter()
+        .filter(|b| b.area * 4 >= largest)
+        .collect();
+    let gx0 = glyph_parts.iter().map(|b| b.x0).min()?;
+    let gy0 = glyph_parts.iter().map(|b| b.y0).min()?;
+    let gx1 = glyph_parts.iter().map(|b| b.x1).max()?;
+    let gy1 = glyph_parts.iter().map(|b| b.y1).max()?;
+    let gw = gx1 - gx0 + 1;
+    let gh = gy1 - gy0 + 1;
+    if gw == 0 || gh < 7 {
+        return None;
+    }
+    let area_width = x1 - x0 + 1;
+    let mut mask = vec![false; gw * gh];
+    for part in &glyph_parts {
+        for &index in &part.pixels {
+            let lx = index % area_width;
+            let ly = index / area_width;
+            if lx >= gx0 && lx <= gx1 && ly >= gy0 && ly <= gy1 {
+                mask[(ly - gy0) * gw + (lx - gx0)] = true;
             }
         }
     }
-    if groups.is_empty() {
-        return None;
-    }
+    let lit = |x: usize, y: usize| mask[y * gw + x];
 
-    // The glyphs come in two shapes, and everything below reads what is actually drawn:
-    //   three bars: 0, 2, 3, 5, 6, 8, 9 (a middle stroke separates the two stub halves)
-    //   one bar:    4, 7, 1 (a single stroke with verticals above and below it)
-    let three_bars = groups.len() >= 3;
-    // The middle stroke is the one that runs the whole width, which is why it is picked by its
-    // reach rather than by its height: a glyph's bars need not be evenly spaced.
-    let mid = groups[if three_bars {
-        reaches
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, reach)| *reach)
-            .map(|(i, _)| i)
-            .unwrap_or(0)
-    } else {
-        0
-    }];
-
-    // Stub spans never overlap the bars themselves, so a bar can never be mistaken for a stub.
-    let (upper, lower) = if three_bars {
-        (
-            (groups[0].1 + 1, groups[1].0.saturating_sub(1)),
-            (groups[1].1 + 1, groups[groups.len() - 1].0.saturating_sub(1)),
-        )
-    } else {
-        ((y0, mid.0.saturating_sub(1)), (mid.1 + 1, y1))
-    };
-    // A stub is a vertical stroke at one end of the glyph. The spans are the rows *between*
-    // the bars, so a bar running the full width is never mistaken for a stub.
-    let stub = |side: StubSide, span: (usize, usize)| {
-
-        if span.0 > span.1 {
+    let hstroke_with = |lo: f32, hi: f32, min_percent: usize| -> bool {
+        let y_start = ((gh - 1) as f32 * lo).floor() as usize;
+        let y_end = (((gh - 1) as f32 * hi).ceil() as usize).min(gh - 1);
+        let x_start = (gw as f32 * 0.20).floor() as usize;
+        let x_end = (((gw - 1) as f32 * 0.80).ceil() as usize).min(gw - 1);
+        if y_start > y_end || x_start > x_end {
             return false;
         }
-        // The clock is italic and its glyphs sit off-centre in their boxes, so a stub is looked for
-        // in the outer fifth of the box rather than at the very edge.
-        let reach = (width / 5).max(3);
-        let cols: Vec<usize> = match side {
-            StubSide::Left => (x0..(x0 + reach).min(x1 + 1)).collect(),
-            StubSide::Right => (x1.saturating_sub(reach - 1)..=x1).collect(),
+        let total = x_end - x_start + 1;
+        let covered = (x_start..=x_end)
+            .filter(|&x| (y_start..=y_end).any(|y| lit(x, y)))
+            .count();
+        covered * 100 >= total * min_percent
+    };
+    let hstroke = |lo: f32, hi: f32| hstroke_with(lo, hi, 50);
+    let vstroke = |left_side: bool, lo: f32, hi: f32| -> bool {
+        let y_start = ((gh - 1) as f32 * lo).floor() as usize;
+        let y_end = (((gh - 1) as f32 * hi).ceil() as usize).min(gh - 1);
+        let (x_start, x_end) = if left_side {
+            (0, ((gw - 1) as f32 * 0.30).floor() as usize)
+        } else {
+            (((gw - 1) as f32 * 0.70).ceil() as usize, gw - 1)
         };
-        let hit = cols.iter().any(|x| (span.0..=span.1).any(|y| lit(*x, y)));
-        if std::env::var("QD_TRACE").is_ok() {
-            let probe: Vec<(usize, bool)> = cols
-                .iter()
-                .map(|x| (*x, (span.0..=span.1).any(|y| lit(*x, y))))
-                .collect();
-            eprintln!("stub {side:?} span={span:?} probe={probe:?} hit={hit}");
+        if y_start > y_end || x_start > x_end {
+            return false;
         }
-        hit
+        let total = y_end - y_start + 1;
+        let covered = (y_start..=y_end)
+            .filter(|&y| (x_start..=x_end).any(|x| lit(x, y)))
+            .count();
+        covered * 2 >= total
     };
 
-    let probe_t = groups[0].0 <= y0 + 1;
-    let probe_ur = stub(StubSide::Right, upper);
-    let probe_lr = stub(StubSide::Right, lower);
-    let probe_b = groups[groups.len() - 1].1 >= y1.saturating_sub(1);
-    let probe_ll = stub(StubSide::Left, lower);
-    let probe_ul = stub(StubSide::Left, upper);
-    if std::env::var("QD_TRACE").is_ok() {
-        eprintln!(
-            "BITS t={probe_t} ur={probe_ur} lr={probe_lr} b={probe_b} ll={probe_ll} ul={probe_ul} three={three_bars} w={width} groups={groups:?}"
-        );
+    let top = hstroke(0.0, 0.16);
+    let bottom = hstroke(0.84, 1.0);
+    let middle = hstroke(0.36, 0.64);
+    let upper_right = vstroke(false, 0.20, 0.40);
+    let lower_right = vstroke(false, 0.60, 0.80);
+    let lower_left = vstroke(true, 0.60, 0.80);
+    let upper_left = vstroke(true, 0.20, 0.40);
+
+    // A bare vertical stroke is `1`; all other digits are at least half as wide as they are tall.
+    if gw * 100 < gh * 30 {
+        return (upper_right && lower_right).then_some(1);
     }
+
+    // The HUD's `1` has a diagonal flag reaching left from the top of its right-hand stem. That
+    // flag can register in the upper-left/top probes, so recognise it before matching all seven
+    // segments: a full right stem plus an upper-left/top flag, with no middle, bottom or lower-left
+    // strokes, and not a top bar that spans the glyph like `7`'s.
+    // The HUD's `1` is a right-hand stem with a diagonal top-left flag. `7` has a full top bar and
+    // a stem that angles down-left; detect that diagonal explicitly so it is not mistaken for `1`.
+    let mut diagonal_seven = true;
+    let mut saw_stem = false;
+    for y in (gh * 20 / 100)..=(gh * 95 / 100) {
+        let mut found = None;
+        let x_start = (gw * 55 / 100).min(gw - 1);
+        for x in x_start..gw {
+            if lit(x, y) {
+                found = Some(x);
+                break;
+            }
+        }
+        if let Some(x) = found {
+            saw_stem = true;
+            // The stem of a `7` drifts left as it descends; a `1`'s stem stays vertical.
+            let left_limit = x_start + (gw - x_start) * 3 / 4;
+            if x > left_limit {
+                diagonal_seven = false;
+                break;
+            }
+        }
+    }
+    if !diagonal_seven && saw_stem && upper_right && !bottom && !middle && !lower_left {
+        return Some(7);
+    }
+    if upper_right && lower_right && !middle && !bottom && !lower_left {
+        let top_bar = hstroke_with(0.0, 0.16, 50);
+        if top_bar || upper_left {
+            return Some(1);
+        }
+    }
+
     let bits = [
-        groups[0].0 <= y0 + 1,                                       // t
-        stub(StubSide::Right, upper),                                // ur
-        stub(StubSide::Right, lower),                                // lr
-        groups[groups.len() - 1].1 >= y1.saturating_sub(1),           // b
-        stub(StubSide::Left, lower),                                 // ll
-        stub(StubSide::Left, upper),                                 // ul
-        three_bars,                                                  // m
+        top,
+        upper_right,
+        lower_right,
+        bottom,
+        lower_left,
+        upper_left,
+        middle,
     ];
 
     let mut best: Option<(u32, u32)> = None;
@@ -589,110 +784,54 @@ pub fn read_digit(crop: &Crop<'_>, area: (usize, usize, usize, usize)) -> Option
         }
     }
     let (digit, distance) = best?;
-
-
-
-    if std::env::var("QD_TRACE").is_ok() {
-        eprintln!("TRACE area={area:?} groups={groups:?} bits={bits:?} w={width} upper={upper:?} lower={lower:?}");
-    }
-    if std::env::var("QD_TRACE").is_ok() {
-        let reach = (width / 5).max(3);
-        eprintln!(
-            "PROBE area={area:?} w={width} x0={x0} x1={x1} reach={reach} upper={upper:?} lower={lower:?} bits={bits:?}"
-        );
-    }
     let confidence = 1.0 - distance as f32 / 7.0;
     (confidence >= MIN_MATCH_CONFIDENCE).then_some(digit)
 }
 
-/// Reads `m:ss` from a crop, given the box of the whole clock (colons and digits included).
+/// Reads the match clock from a crop, given the box of the whole clock (colon and digits included).
 ///
-/// The digits are found as connected column runs instead of assuming a fixed glyph pitch, so the
-/// reader follows the HUD at any scale: narrow runs are the colon, wide ones are digits.
+/// The HUD shows `M:SS` under ten minutes and `MM:SS` beyond, so both three- and four-digit clocks
+/// are accepted. Digits are found as the large connected strokes inside the box; the colon dots
+/// are much smaller and are left out.
 pub fn read_clock(crop: &Crop<'_>, area: (usize, usize, usize, usize), layout: ScoreboardLayout) -> Option<u32> {
     let (x0, y0, x1, y1) = area;
     if x1 <= x0 + 8 || y1 <= y0 + 8 {
         return None;
     }
     let _ = layout;
-    let level = crop.ink_level();
-    let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v >= level).unwrap_or(false);
-
-    // Columns carrying ink, joined across the thin gaps inside a digit.
-    let join = ((x1.saturating_sub(x0)) / 60).max(2);
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut open: Option<usize> = None;
-    for x in x0..=x1 + 1 {
-        let on = x <= x1 && (y0..=y1).any(|y| lit(x, y));
-        match (on, open) {
-            (true, None) => open = Some(x),
-            (false, Some(start)) => {
-                match runs.last_mut() {
-                    Some(last) if start <= last.1 + join => last.1 = x - 1,
-                    _ => runs.push((start, x - 1)),
-                }
-                open = None;
-            }
-            _ => {}
-        }
-    }
-
-    // The clock is the run of four digits closest to the colon's expected place, which is how the
-    // scores next to it are left out. The colon itself is found as the narrowest run near the
-    // middle; when it cannot be told apart from a digit, the four digits left of centre are used.
-    let band_height = (y1 - y0 + 1).max(1);
-    let centre = x0 as f32 + (x1 - x0) as f32 * (X_COLON as f32 / 10_000.0);
-    if runs.len() < 4 {
+    let blobs = merge_by_column_overlap(ink_blobs_in_area(crop, area));
+    if blobs.len() < 3 {
         return None;
     }
-    let colon = runs
-        .iter()
-        .enumerate()
-        .filter(|(_, (a, b))| b.saturating_sub(*a) * 5 < band_height)
-        .min_by_key(|(_, (a, b))| {
-            let mid = (*a + *b) as f32 / 2.0;
-            ((mid - centre).abs() as u32, b.saturating_sub(*a))
-        })
-        .map(|(i, _)| i);
-
-    let mut digits: Vec<(usize, usize)> = match colon {
-        Some(i) => {
-            let mut picked: Vec<(usize, usize)> = Vec::new();
-            for run in runs[..i].iter().rev().take(2).rev() {
-                picked.push(*run);
-            }
-            picked.extend(runs[i + 1..].iter().take(2));
-            picked
-        }
-        None => {
-            // No colon: take the four runs nearest the middle, in reading order.
-            let mut by_centre: Vec<(f32, usize)> = runs
-                .iter()
-                .enumerate()
-                .map(|(i, (a, b))| (((*a + *b) as f32 / 2.0 - centre).abs(), i))
-                .collect();
-            by_centre.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut idx: Vec<usize> = by_centre.iter().take(4).map(|(_, i)| *i).collect();
-            idx.sort_unstable();
-            idx.into_iter().map(|i| runs[i]).collect()
-        }
-    };
-    if digits.len() < 4 {
+    let max_height = blobs.iter().map(Blob::height).max()?;
+    // Clock digits share the full cap height; a colon (even its two dots merged) is much shorter.
+    let min_height = (max_height * 65 / 100).max(7);
+    let mut digits: Vec<Blob> = blobs
+        .into_iter()
+        .filter(|b| b.height() >= min_height && b.height() >= 7)
+        .collect();
+    digits.sort_by_key(|b| (b.x0, b.x1));
+    if digits.len() != 3 && digits.len() != 4 {
         return None;
     }
-    digits.truncate(4);
-    let read_pair = |left: &(usize, usize), right: &(usize, usize)| -> Option<u32> {
-        let first = read_digit(crop, (left.0, y0, left.1, y1))?;
-        let second = read_digit(crop, (right.0, y0, right.1, y1))?;
-        Some(first * 10 + second)
+    let mut values = Vec::with_capacity(digits.len());
+    for b in &digits {
+        let box_ = (x0 + b.x0, y0 + b.y0, x0 + b.x1, y0 + b.y1);
+        values.push(read_digit(crop, box_)?);
+    }
+    let (minutes, seconds) = match values.as_slice() {
+        [d0, d1, d2] => (*d0, *d1 * 10 + *d2),
+        [d0, d1, d2, d3] => (*d0 * 10 + *d1, *d2 * 10 + *d3),
+        _ => return None,
     };
-    let minutes = read_pair(&digits[0], &digits[1]);
-    let seconds = read_pair(&digits[2], &digits[3]);
-    let total = minutes? * 60 + seconds?;
+    if seconds >= 60 {
+        return None;
+    }
+    let total = minutes * 60 + seconds;
     // The game clock runs 5:00 regular time plus overtime; a reading beyond that means the digits
     // were misread, so it is dropped instead of being reported as a match time.
     const MAX_CLOCK_SECS: u32 = 30 * 60;
-    (seconds? < 60 && total <= MAX_CLOCK_SECS).then_some(total)
+    (total <= MAX_CLOCK_SECS).then_some(total)
 }
 
 
@@ -808,14 +947,21 @@ fn grab_luma(x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, usize, usize)> 
         if lines == 0 {
             return None;
         }
-        let luma = pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| ((p[2] as u16 * 299 + p[1] as u16 * 587 + p[0] as u16 * 114) / 1000) as u8)
-            .collect();
-        Some((luma, w as usize, h as usize))
+        Some((bgra_to_luma(&pixels), w as usize, h as usize))
     }
+}
+
+/// Converts 32-bit BGRA pixels to 8-bit luminance with the Rec. 601 weights.
+///
+/// The sum is widened to `u32`: a white pixel gives 255 000, which overflows `u16`. In a release
+/// build the wrap made white read as about 58, so bright scoreboard text came out dim.
+#[cfg(any(windows, test))]
+fn bgra_to_luma(bgra: &[u8]) -> Vec<u8> {
+    bgra.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| ((p[2] as u32 * 299 + p[1] as u32 * 587 + p[0] as u32 * 114) / 1000) as u8)
+        .collect()
 }
 
 /// Reads the scoreboard once. `region` is the clock band in physical screen pixels; the two score
@@ -851,150 +997,223 @@ pub fn read_scoreboard(region: &ScoreboardSettings) -> Option<ScoreboardReading>
     })
 }
 
-/// Reads the score on one side of the clock: the nearest solid glyph outward from it, within the
-/// board's own band.
+/// Smooths a frame with a box mean of radius `r`, using a summed-area table.
+fn box_mean(src: &[f32], width: usize, height: usize, r: usize) -> Vec<f32> {
+    let stride = width + 1;
+    let mut sat = vec![0f64; stride * (height + 1)];
+    for y in 0..height {
+        for x in 0..width {
+            sat[(y + 1) * stride + x + 1] = src[y * width + x] as f64
+                + sat[y * stride + x + 1]
+                + sat[(y + 1) * stride + x]
+                - sat[y * stride + x];
+        }
+    }
+    let mut out = vec![0f32; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(r);
+            let y0 = y.saturating_sub(r);
+            let x1 = (x + r + 1).min(width);
+            let y1 = (y + r + 1).min(height);
+            let sum = sat[y1 * stride + x1] - sat[y0 * stride + x1] - sat[y1 * stride + x0]
+                + sat[y0 * stride + x0];
+            out[y * width + x] = (sum / ((x1 - x0) * (y1 - y0)) as f64) as f32;
+        }
+    }
+    out
+}
+
+/// Binary mask of bright strokes in a frame, independent of how bright the scene behind them is.
+///
+/// A box average removes grain and flat panel colour, leaving only what stands out from its own
+/// surroundings. Strokes are the top fraction of that local contrast, so white HUD lines survive
+/// on both the dark centre and the coloured score panels while the panels themselves drop out.
+fn local_stroke_mask(crop: &Crop<'_>) -> Vec<bool> {
+    let (w, h) = (crop.width, crop.height);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let mut raw = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            raw[y * w + x] = crop.at(x, y).unwrap_or(0) as f32;
+        }
+    }
+    let smooth = box_mean(&raw, w, h, 1);
+    let radius = (w.min(h) / 8).clamp(4, 24);
+    let local = box_mean(&smooth, w, h, radius);
+    let mut lift = vec![0f32; w * h];
+    for i in 0..w * h {
+        lift[i] = (smooth[i] - local[i]).max(0.0);
+    }
+    let mut sorted = lift.clone();
+    sorted.sort_unstable_by(f32::total_cmp);
+    let peak = sorted[sorted.len() * 995 / 1000];
+    if peak < 8.0 {
+        return vec![false; w * h];
+    }
+    let threshold = (peak * 0.32).max(10.0);
+    lift.into_iter().map(|v| v >= threshold).collect()
+}
+
+/// Reads the score on one side of the clock: the nearest digit-shaped glyph outward from it.
+///
+/// Scores are drawn larger than the clock and sit in panels that extend above and below the clock
+/// band, so the search is over connected glyphs rather than columns clipped to the clock's rows.
 pub fn read_score_next_to(
     crop: &Crop<'_>,
     clock: (usize, usize, usize, usize),
     left: bool,
 ) -> Option<u32> {
     let (cx0, cy0, cx1, cy1) = clock;
-    let level = crop.box_ink_level((0, cy0, crop.width.saturating_sub(1), cy1));
-    let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v >= level).unwrap_or(false);
-    let min_rows = ((cy1 - cy0 + 1) / 5).max(3);
-    let reach = crop.width / 4;
-
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut open: Option<usize> = None;
-    let (from, to) = if left {
-        (cx0.saturating_sub(reach), cx0)
-    } else {
-        (cx1 + 1, (cx1 + 1 + reach).min(crop.width))
-    };
-    for x in from..=to {
-        let on = x < crop.width && (cy0..=cy1).filter(|y| lit(x, *y)).count() >= min_rows;
-        match (on, open) {
-            (true, None) => open = Some(x),
-            (false, Some(start)) => {
-                runs.push((start, x - 1));
-                open = None;
-            }
-            _ => {}
-        }
-    }
-    let mut candidates: Vec<(usize, usize)> = runs
+    let clock_height = (cy1 - cy0 + 1) as f32;
+    let clock_center_y = (cy0 + cy1) as f32 / 2.0;
+    let mask = local_stroke_mask(crop);
+    let blobs = find_blobs(&mask, crop.width, crop.height, 8);
+    let mut candidates: Vec<Blob> = blobs
         .into_iter()
-        .filter(|(a, b)| b - a + 1 >= ((cy1 - cy0 + 1) / 2).max(3))
-        .collect();
-    if left {
-        candidates.reverse();
-    }
-    candidates.into_iter().find_map(|(a, b)| {
-        read_digit(crop, (a, cy0, b, cy1)).or_else(|| {
-            // The frame around a score is read as a digit only when it is small enough to be one.
-            None
+        .filter(|b| {
+            let bw = b.width();
+            let bh = b.height();
+            if bh < 8 || bw < 2 {
+                return false;
+            }
+            let aspect = bw as f32 / bh as f32;
+            if !(0.03..=1.8).contains(&aspect) || b.fill() < 0.04 {
+                return false;
+            }
+            let on_side = if left {
+                b.x1 < cx0
+            } else {
+                b.x0 > cx1
+            };
+            // Score digits are about one and a half clock heights tall; panel borders are much
+            // taller than that and must not be mistaken for a narrow `1`.
+            let score_sized = bh as f32 >= clock_height * 0.7
+                && bh as f32 <= clock_height * 2.0
+                && bw as f32 <= clock_height * 2.5;
+            on_side
+                && score_sized
+                && (b.center_y() - clock_center_y).abs() <= clock_height
         })
+        .collect();
+    candidates.sort_by(|a, b| {
+        let da = if left { cx0 - a.x1 } else { a.x0 - cx1 };
+        let db = if left { cx0 - b.x1 } else { b.x0 - cx1 };
+        da.cmp(&db)
+    });
+    candidates.into_iter().find_map(|b| {
+        // The box is the glyph's own extent, which may be taller than the clock band.
+        read_digit(crop, (b.x0, b.y0, b.x1, b.y1))
     })
 }
 
-/// The `x0, y0, x1, y1` box of the clock's own band, or `None` when no clock is drawn.
+/// The `x0, y0, x1, y1` box of the clock, or `None` when no clock is drawn.
 ///
-/// The region a user drags is generous, and a real capture also holds sky, crowd and menu chrome.
-/// Brightness alone cannot find the clock in that: on one real capture a patch of bright scenery
-/// reached 90 while the digits never rose above 58. What does work is the digits' own signature:
-/// inside the band around them, the lightest thing is the ink they are drawn in, so that band sets
-/// a threshold that keeps the digits and drops everything else. Promising bands are tried
-/// brightest-first until one holds four digits and a colon.
+/// The region a user drags is generous, and a real capture also holds sky, crowd, coloured score
+/// panels and menu chrome. The clock is recognised by its glyphs: three (`M:SS`) or four
+/// (`MM:SS`) similarly sized digits on one row, with a small colon between the minute and second
+/// digits. Score glyphs are larger and flanked by panel edges, so they cannot form that group.
 pub fn locate_clock(crop: &Crop<'_>) -> Option<(usize, usize, usize, usize)> {
     let (w, h) = (crop.width, crop.height);
     if w < 16 || h < 12 {
         return None;
     }
-    // Thresholds are relative to the digits and to the frame, since either one can be the dark one.
-    let global = crop.ink_level();
-    let mut levels = vec![global];
-    for shift in [-12_i16, -6, 6, 12] {
-        levels.push((global as i16 + shift).clamp(0, 255) as u8);
-    }
-    let levels = levels.into_iter().map(|l| (l, 0_u8));
-    for (level, _) in dedupe(levels.collect()) {
-        if let Some(clock) = clock_at_level(crop, level) {
-            return Some(clock);
-        }
-    }
-    None
-}
-
-/// Drops thresholds that are too close together to change anything.
-fn dedupe(mut levels: Vec<(u8, u8)>) -> Vec<(u8, u8)> {
-    levels.sort_unstable();
-    let mut out: Vec<(u8, u8)> = Vec::new();
-    for (level, _) in levels {
-        if out.last().map(|(prev, _)| level.saturating_sub(*prev) >= 4).unwrap_or(true) {
-            out.push((level, 0));
-        }
-    }
-    out
-}
-
-/// A clock read at one threshold: five runs (four digits and the colon between them) of equal
-/// height on the same band, evenly spaced.
-fn clock_at_level(crop: &Crop<'_>, level: u8) -> Option<(usize, usize, usize, usize)> {
-    let (w, h) = (crop.width, crop.height);
-    let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v >= level).unwrap_or(false);
-
-    // Where ink is concentrated vertically: rows within a band of a third of the height.
-    let rows: Vec<(usize, usize)> = (0..h)
-        .map(|y| (y, (0..w).filter(|x| lit(*x, y)).count()))
-        .filter(|(_, n)| *n > 0)
-        .collect();
-    if rows.is_empty() {
+    let mask = local_stroke_mask(crop);
+    let all = find_blobs(&mask, w, h, 5);
+    if all.is_empty() {
         return None;
     }
-    let band_height = (h / 3).max(6);
-    let busiest = rows.iter().max_by_key(|(_, n)| *n).map(|(y, _)| *y)?;
-    let y0 = busiest.saturating_sub(band_height / 2);
-    let y1 = (busiest + band_height / 2).min(h - 1);
+    let digit_shaped = |b: &Blob| -> bool {
+        let bw = b.width();
+        let bh = b.height();
+        if bh < 7 || bw < 2 {
+            return false;
+        }
+        let aspect = bw as f32 / bh as f32;
+        (0.03..=1.9).contains(&aspect) && b.fill() >= 0.04
+    };
+    let mut digits: Vec<&Blob> = all.iter().filter(|b| digit_shaped(b)).collect();
+    digits.sort_by_key(|b| (b.x0, b.x1));
+    if digits.len() < 3 {
+        return None;
+    }
 
-    // Column runs: a digit is as many rows of ink as the band allows, so specks are dropped.
-    let min_rows = ((y1 - y0 + 1) / 8).max(2);
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut open: Option<usize> = None;
-    for x in 0..=w {
-        let on = x < w && (y0..=y1).filter(|y| lit(x, *y)).count() >= min_rows;
-        match (on, open) {
-            (true, None) => open = Some(x),
-            (false, Some(start)) => {
-                runs.push((start, x - 1));
-                open = None;
+    let evaluate = |picked: &[usize]| -> Option<((usize, usize, usize, usize), usize)> {
+        let ds: Vec<&Blob> = picked.iter().map(|&i| digits[i]).collect();
+        if ds.len() != 3 && ds.len() != 4 {
+            return None;
+        }
+        let min_h = ds.iter().map(|b| b.height()).min()?;
+        let max_h = ds.iter().map(|b| b.height()).max()?;
+        if max_h * 100 > min_h * 125 {
+            return None;
+        }
+        // A clock sits inside the captured strip; full-height panel rims and frame edges are not
+        // clock glyphs, even when their spacing happens to look regular.
+        if max_h * 100 > h * 70 {
+            return None;
+        }
+        let min_cy = ds.iter().map(|b| b.center_y()).fold(f32::MAX, f32::min);
+        let max_cy = ds.iter().map(|b| b.center_y()).fold(f32::MIN, f32::max);
+        if max_cy - min_cy > max_h as f32 * 0.5 {
+            return None;
+        }
+        for pair in ds.windows(2) {
+            if pair[1].x0 <= pair[0].x1 {
+                return None;
             }
-            _ => {}
         }
-    }
+        let left_count = if ds.len() == 3 { 1 } else { 2 };
+        let gap_left = ds[left_count - 1].x1;
+        let gap_right = ds[left_count].x0;
+        if gap_right <= gap_left + 1 {
+            return None;
+        }
+        // The colon sits in the gap: one or two small marks vertically inside the digit row.
+        let min_y = ds.iter().map(|b| b.y0).min()?;
+        let max_y = ds.iter().map(|b| b.y1).max()?;
+        let has_colon = all.iter().any(|b| {
+            let small = b.width() * 100 <= max_h * 45 && b.height() * 100 <= max_h * 45;
+            let in_gap = b.x0 >= gap_left.saturating_sub(1) && b.x1 <= gap_right + 1;
+            let in_row = b.center_y() >= min_y as f32 && b.center_y() <= max_y as f32;
+            small && in_gap && in_row && b.area >= 4
+        });
+        if !has_colon {
+            return None;
+        }
+        let x0 = ds.iter().map(|b| b.x0).min()?;
+        let x1 = ds.iter().map(|b| b.x1).max()?;
+        let group_width = x1 - x0 + 1;
+        if group_width * 10 < max_h * 18 || group_width * 10 > max_h * 80 {
+            return None;
+        }
+        let ink: usize = ds.iter().map(|b| b.area).sum();
+        Some(((x0, min_y, x1, max_y), ink))
+    };
 
-    // Four digits of equal width with a narrow colon between the second and third.
-    let widths: Vec<usize> = runs.iter().map(|(a, b)| b - a + 1).collect();
-    for i in 0..runs.len().saturating_sub(4) {
-        let digits = [widths[i], widths[i + 1], widths[i + 3], widths[i + 4]];
-        let colon = widths[i + 2];
-        let widest = digits.iter().copied().max().unwrap_or(0);
-        let narrowest = digits.iter().copied().min().unwrap_or(0);
-        if narrowest * 10 < widest * 7 || colon * 3 > widest {
-            continue;
+    let mut best: Option<((usize, usize, usize, usize), usize)> = None;
+    let n = digits.len();
+    for a in 0..n {
+        for b in (a + 1)..n {
+            for c in (b + 1)..n {
+                if let Some(found) = evaluate(&[a, b, c]) {
+                    if best.map(|(_, score)| found.1 > score).unwrap_or(true) {
+                        best = Some(found);
+                    }
+                }
+                for d in (c + 1)..n {
+                    if let Some(found) = evaluate(&[a, b, c, d]) {
+                        if best.map(|(_, score)| found.1 > score).unwrap_or(true) {
+                            best = Some(found);
+                        }
+                    }
+                }
+            }
         }
-        // Even spacing: the digits stand off each other by about their own height.
-        let pitch = runs[i + 1].0.saturating_sub(runs[i].0);
-        let even = (1..4).all(|k| runs[i + k].0.saturating_sub(runs[i + k - 1].0) * 2 >= pitch / 2);
-        if !even {
-            continue;
-        }
-        let height = (y0..=y1).filter(|y| (runs[i].0..=runs[i + 4].1).any(|x| lit(x, *y))).count();
-        if height < 6 {
-            continue;
-        }
-        return Some((runs[i].0, y0, runs[i + 4].1, y1));
     }
-    None
+    best.map(|(box_, _)| box_)
 }
 
 /// Writes the configured region to a PNG so the user can check what the app sees.
@@ -1085,6 +1304,14 @@ fn crc32(kind: &[u8; 4], data: &[u8]) -> u32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bright_pixels_keep_their_luminance() {
+        // BGRA order. White must stay 255; orange (R 255, G 128) must keep its green-weighted
+        // brightness, 0.299*255 + 0.587*128 = 151.
+        let luma = bgra_to_luma(&[255, 255, 255, 0, 0, 128, 255, 0, 0, 0, 0, 0]);
+        assert_eq!(luma, vec![255, 151, 0]);
+    }
+
     /// Pixels for one clock digit, drawn from the font's own segment names.
     ///
     /// The digit is stored as seven segment bits in `SEGMENTS` order, and the proportions are those
@@ -1150,12 +1377,6 @@ mod tests {
             let (w, h) = (34, 60);
             let luma = glyph_crop(pattern, w, h);
             let crop = Crop::frame(&luma, w, h);
-            if pattern == "1111110" {
-                for y in [6usize, 20, 48] {
-                    let row: String = (0..w).map(|x| if luma[y * w + x] > 0 { "#" } else { "." }).collect();
-                    eprintln!("G {y:02} {row}");
-                }
-            }
             assert_eq!(
                 read_digit(&crop, (0, 0, w - 1, h - 1)),
                 Some(digit as u32),
@@ -1187,13 +1408,13 @@ mod tests {
         }
 
         let mut columns: Vec<Vec<u8>> = Vec::new();
-        let mut add_digit = |columns: &mut Vec<Vec<u8>>, digit: u32| {
+        let add_digit = |columns: &mut Vec<Vec<u8>>, digit: u32| {
             let luma = digit_luma(digit, digit_width, digit_height);
             for x in 0..digit_width {
                 columns.push((0..digit_height).map(|y| luma[y * digit_width + x]).collect());
             }
         };
-        let mut add_blank = |columns: &mut Vec<Vec<u8>>, count: usize| {
+        let add_blank = |columns: &mut Vec<Vec<u8>>, count: usize| {
             for _ in 0..count {
                 columns.push(blank.clone());
             }
@@ -1223,52 +1444,9 @@ mod tests {
 
     #[test]
     fn a_clock_reads_as_minutes_and_seconds() {
-        let (luma, w, h) = clock_image([2, 2, 4, 4], 34, 7, 3);
+        let (luma, w, h) = clock_image([2, 4, 2, 4], 34, 7, 3);
         let crop = Crop::frame(&luma, w, h);
-        let level = crop.ink_level();
-        // Debug: what the reader sees.
-        let _ = &crop;
         // "24:24" is 24 minutes and 24 seconds.
-        // "24:24" is 24 minutes and 24 seconds.
-        for y in [7usize, 20, 33, 45, 52] {
-            let row: String = (0..34).map(|x| if luma[y * w + x] > 0 { "#" } else { "." }).collect();
-            eprintln!("A {y:02} {row}");
-        }
-        for y in 34..52usize {
-            let row: String = (0..34).map(|x| if luma[y * w + x] > 0 { "#" } else { "." }).collect();
-            eprintln!("B {y:02} {row}");
-        }
-        let lit = |x: usize, y: usize| crop.at(x, y).map(|v| v >= level).unwrap_or(false);
-        let mut runs: Vec<(usize, usize)> = Vec::new();
-        let mut open: Option<usize> = None;
-        let join = ((w - 1) / 60).max(2);
-        for x in 0..w + 1 {
-            let on = x < w && (0..h).any(|y| lit(x, y));
-            match (on, open) {
-                (true, None) => open = Some(x),
-                (false, Some(start)) => {
-                    match runs.last_mut() {
-                        Some(last) if start <= last.1 + join => last.1 = x - 1,
-                        _ => runs.push((start, x - 1)),
-                    }
-                    open = None;
-                }
-                _ => {}
-            }
-        }
-        eprintln!("runs={:?} join={}", runs, join);
-        for (a, b) in [(0usize, 33usize), (41, 74), (92, 125), (133, 166)] {
-            eprintln!("D ({a},{b}) -> {:?}", read_digit(&crop, (a, 0, b, 59)));
-        }
-        // "24:24" is 24 minutes and 24 seconds.
-        for y in [7usize, 20, 33, 45, 52] {
-            let row: String = (0..34).map(|x| if luma[y * w + x] > 0 { "#" } else { "." }).collect();
-            eprintln!("A {y:02} {row}");
-        }
-        for y in 34..52usize {
-            let row: String = (0..34).map(|x| if luma[y * w + x] > 0 { "#" } else { "." }).collect();
-            eprintln!("B {y:02} {row}");
-        }
         assert_eq!(
             read_clock(&crop, (0, 0, w - 1, h - 1), ScoreboardLayout::default()),
             Some(24 * 60 + 24)
@@ -1308,6 +1486,192 @@ mod tests {
             read_clock(&clock_crop, (0, 0, cx1 - cx0, cy1 - cy0), ScoreboardLayout::default()),
             Some(2 * 60 + 21)
         );
+    }
+
+    #[test]
+    fn a_flagged_one_clock_and_score_are_read() {
+        let (w, h) = (404, 94);
+        let mut luma = vec![8u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                luma[y * w + x] = 6 + ((x * 5 + y * 11) % 15) as u8;
+            }
+        }
+        // Coloured score panels are brighter than the dark HUD, with tall bright borders.
+        for y in 4..84 {
+            for x in 34..122 {
+                luma[y * w + x] = 155;
+            }
+            for x in 286..374 {
+                luma[y * w + x] = 145;
+            }
+        }
+        for y in 0..84 {
+            for x in 104..109 {
+                luma[y * w + x] = 245;
+            }
+            for x in 301..307 {
+                luma[y * w + x] = 245;
+            }
+        }
+        // Keep a dark gutter between each panel border and the score glyphs: the game's panel rims
+        // are bright lines that the glyphs never touch.
+        for y in 4..84 {
+            for x in 109..122 {
+                luma[y * w + x] = 42;
+            }
+            for x in 34..48 {
+                luma[y * w + x] = 42;
+            }
+            for x in 295..307 {
+                luma[y * w + x] = 42;
+            }
+            // Leave the right panel bright: score glyphs sit directly on the coloured panels.
+        }
+        let paste = |luma: &mut [u8], pattern: &str, gw: usize, gh: usize, x0: usize, y0: usize, ink: u8| {
+            let glyph = glyph_crop(pattern, gw, gh);
+            for y in 0..gh {
+                for x in 0..gw {
+                    if glyph[y * gw + x] > 0 {
+                        for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                            if x + dx < gw && y + dy < gh {
+                                luma[(y0 + y + dy) * w + x0 + x + dx] = ink;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let digit = |d: u32| glyphs().into_iter().find(|(_, v)| *v == d).unwrap().0;
+        // A HUD-style `1`: a thin right-hand stem with a diagonal top-left flag, not a bare bar.
+        let paste_one = |luma: &mut [u8], x0: usize, y0: usize, gw: usize, gh: usize, ink: u8| {
+            let stem_x = x0 + gw * 3 / 4;
+            let flag = gh / 3;
+            for y in 0..gh {
+                for dx in 0..2usize {
+                    for (dy, sx) in [(0, 0), (1, 0)] {
+                        if y + dy < gh && stem_x + dx + sx < w {
+                            luma[(y0 + y + dy) * w + stem_x + dx + sx] = ink;
+                        }
+                    }
+                }
+                if y > 0 && y <= flag {
+                    let fx = stem_x.saturating_sub(y);
+                    for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                        if y + dy < gh && fx + dx < w {
+                            luma[(y0 + y + dy) * w + fx + dx] = ink;
+                        }
+                    }
+                }
+            }
+        };
+        // Scores are larger than the clock. Left is 1, right is 0.
+        paste_one(&mut luma, 58, 22, 24, 42, 250);
+        paste(&mut luma, digit(0), 42, 42, 327, 23, 250);
+        // Clock 0:18: a 0, a colon, a 1 with its diagonal flag, then an 8.
+        paste(&mut luma, digit(0), 34, 28, 157, 26, 250);
+        paste_one(&mut luma, 202, 26, 20, 28, 250);
+        paste(&mut luma, digit(8), 34, 28, 223, 26, 250);
+        for y in 31..35 {
+            for x in 196..201 {
+                luma[y * w + x] = 250;
+            }
+        }
+        for y in 43..47 {
+            for x in 196..201 {
+                luma[y * w + x] = 250;
+            }
+        }
+        let crop = Crop::frame(&luma, w, h);
+        let clock_box = locate_clock(&crop).expect("clock located");
+        let (cx0, cy0, cx1, cy1) = clock_box;
+        let clock_crop = crop.window(cx0, cy0, cx1, cy1);
+        assert_eq!(
+            read_clock(
+                &clock_crop,
+                (0, 0, cx1 - cx0, cy1 - cy0),
+                ScoreboardLayout::default()
+            ),
+            Some(18)
+        );
+        assert_eq!(read_score_next_to(&crop, clock_box, true), Some(1));
+        assert_eq!(read_score_next_to(&crop, clock_box, false), Some(0));
+    }
+
+    #[test]
+    fn a_three_digit_clock_and_panel_scores_are_read() {
+        let (w, h) = (549, 103);
+        let mut luma = vec![12u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                luma[y * w + x] = 8 + ((x * 7 + y * 13) % 17) as u8;
+            }
+        }
+        for y in 10..86 {
+            for x in 104..190 {
+                luma[y * w + x] = 150;
+            }
+            for x in 379..466 {
+                luma[y * w + x] = 140;
+            }
+        }
+        // Bright panel borders, taller than the score glyphs, like the real capture.
+        for y in 0..86 {
+            for x in 183..188 {
+                luma[y * w + x] = 245;
+            }
+            for x in 381..386 {
+                luma[y * w + x] = 245;
+            }
+        }
+        let paste = |luma: &mut [u8], pattern: &str, gw: usize, gh: usize, x0: usize, y0: usize, ink: u8| {
+            let glyph = glyph_crop(pattern, gw, gh);
+            for y in 0..gh {
+                for x in 0..gw {
+                    if glyph[y * gw + x] > 0 {
+                        // The game draws ~2 px strokes; one pixel vanishes against a bright panel.
+                        for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                            if x + dx < gw && y + dy < gh {
+                                luma[(y0 + y + dy) * w + x0 + x + dx] = ink;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let zero = glyphs().into_iter().find(|(_, d)| *d == 0).unwrap().0;
+        let four = glyphs().into_iter().find(|(_, d)| *d == 4).unwrap().0;
+        // Scores are larger than the clock and sit inside the coloured panels.
+        paste(&mut luma, zero, 42, 58, 125, 20, 250);
+        paste(&mut luma, zero, 42, 58, 405, 20, 250);
+        // Clock 0:40: one minute digit, a colon of two dots, then two second digits.
+        paste(&mut luma, zero, 34, 38, 224, 26, 250);
+        paste(&mut luma, four, 34, 38, 273, 26, 250);
+        paste(&mut luma, zero, 34, 38, 312, 26, 250);
+        for y in 35..39 {
+            for x in 264..267 {
+                luma[y * w + x] = 250;
+            }
+        }
+        for y in 47..51 {
+            for x in 264..267 {
+                luma[y * w + x] = 250;
+            }
+        }
+        let crop = Crop::frame(&luma, w, h);
+        let clock_box = locate_clock(&crop).expect("clock located");
+        let (cx0, cy0, cx1, cy1) = clock_box;
+        let clock_crop = crop.window(cx0, cy0, cx1, cy1);
+        assert_eq!(
+            read_clock(
+                &clock_crop,
+                (0, 0, cx1 - cx0, cy1 - cy0),
+                ScoreboardLayout::default()
+            ),
+            Some(40)
+        );
+        assert_eq!(read_score_next_to(&crop, clock_box, true), Some(0));
+        assert_eq!(read_score_next_to(&crop, clock_box, false), Some(0));
     }
 
     #[test]
