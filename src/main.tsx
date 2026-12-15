@@ -5,6 +5,7 @@ import { App } from "./App";
 import { StatusOverlay } from "./overlays/StatusOverlay";
 import { PreviewOverlay } from "./overlays/PreviewOverlay";
 import { CounterOverlay } from "./overlays/CounterOverlay";
+import { ClockOverlay } from "./overlays/ClockOverlay";
 import { RegionPicker } from "./overlays/RegionPicker";
 
 const params = new URLSearchParams(window.location.search);
@@ -24,6 +25,8 @@ createRoot(document.getElementById("root")!).render(
       <PreviewOverlay />
     ) : overlay === "counter" ? (
       <CounterOverlay />
+    ) : overlay === "clock" ? (
+      <ClockOverlay />
     ) : overlay === "picker" ? (
       <RegionPicker />
     ) : (

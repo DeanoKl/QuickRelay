@@ -65,18 +65,53 @@ pub fn slot_is_sendable(preset: &Preset, msg: &crate::models::QuickChatMessage) 
 
 /// Tokens a slot's text may contain. They are replaced at send time so the same slot can produce a
 /// different message each match without being edited in-game.
-pub const SLOT_TOKENS: [&str; 6] = [
+pub const SLOT_TOKENS: [&str; 9] = [
     "{time}",
     "{score}",
     "{clock}",
     "{channel}",
     "{preset}",
     "{match}",
+    "{opponent_score}",
+    "{score_diff}",
+    "{result}",
 ];
 
 /// Formats the match clock a scoreboard reading reported, such as "4:24".
 pub fn format_clock(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Derives the match outcome label without calling a live match early.
+///
+/// While `clock_secs` is `Some(s)` with `s > 0` (including overtime > 5 min), the match is still
+/// in progress so we report `"leading"`, `"trailing"`, or `"tied"`. Only when the clock is `0` or
+/// absent do we report `"won"`, `"lost"`, or `"drawn"`.
+pub fn match_result(score: u32, opponent: u32, clock_secs: Option<u32>) -> &'static str {
+    let in_progress = matches!(clock_secs, Some(s) if s > 0);
+    match score.cmp(&opponent) {
+        std::cmp::Ordering::Greater => {
+            if in_progress {
+                "leading"
+            } else {
+                "won"
+            }
+        }
+        std::cmp::Ordering::Less => {
+            if in_progress {
+                "trailing"
+            } else {
+                "lost"
+            }
+        }
+        std::cmp::Ordering::Equal => {
+            if in_progress {
+                "tied"
+            } else {
+                "drawn"
+            }
+        }
+    }
 }
 
 /// Expands `{time}`, `{score}`, `{clock}`, `{match}`, `{channel}` and `{preset}` in a slot's text.
@@ -123,7 +158,28 @@ pub fn expand_slot_tokens(
     }) {
         Some((s, o)) => format!("{s}-{o}"),
         None => "--".to_string(),
-    };    let channel_text = match channel {
+    };
+    let opponent_score_text = live
+        .as_ref()
+        .and_then(|r| r.opponent_score)
+        .map(|o| o.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let score_diff_text = match live.as_ref().and_then(|r| match (r.score, r.opponent_score) {
+        (Some(s), Some(o)) => Some(s as i64 - o as i64),
+        _ => None,
+    }) {
+        Some(diff) if diff > 0 => format!("+{diff}"),
+        Some(diff) => diff.to_string(),
+        None => "-".to_string(),
+    };
+    let result_text = live
+        .as_ref()
+        .and_then(|r| match (r.score, r.opponent_score) {
+            (Some(s), Some(o)) => Some(match_result(s, o, r.clock_secs)),
+            _ => None,
+        })
+        .unwrap_or("-");
+    let channel_text = match channel {
         ChatChannel::Public => "All",
         ChatChannel::Team => "Team",
         ChatChannel::Party => "Party",
@@ -132,6 +188,9 @@ pub fn expand_slot_tokens(
         .replace("{score}", &score_text)
         .replace("{clock}", &clock_text)
         .replace("{match}", &match_text)
+        .replace("{opponent_score}", &opponent_score_text)
+        .replace("{score_diff}", &score_diff_text)
+        .replace("{result}", result_text)
         .replace("{channel}", channel_text)
         .replace("{preset}", preset_name)
 }
@@ -1260,10 +1319,13 @@ mod tests {
         assert_eq!(format_clock(0), "0:00");
     }
 
+    static LIVE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// With no scoreboard being read, the tokens fall back to the manual counter and the wall clock,
     /// so a slot never sends a bare placeholder.
     #[test]
     fn tokens_fall_back_when_no_scoreboard_is_read() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::scoreboard::clear_live();
         let mut settings = ApplicationSettings::default();
         settings.session_counter.score = 3;
@@ -1271,9 +1333,77 @@ mod tests {
         assert_eq!(out, "gg +3 --:--", "manual counter and an empty clock");
     }
 
+    #[test]
+    fn new_scoreboard_tokens_fall_back_to_dash_when_no_live_reading() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::scoreboard::clear_live();
+        let settings = ApplicationSettings::default();
+        let out = expand_slot_tokens(
+            "{opponent_score}|{score_diff}|{result}",
+            &settings,
+            "P",
+            ChatChannel::Team,
+        );
+        assert_eq!(out, "-|-|-");
+    }
+
+    #[test]
+    fn match_result_calls_live_leads_and_finished_matches_accurately() {
+        assert_eq!(match_result(2, 1, Some(150)), "leading");
+        assert_eq!(match_result(1, 2, Some(150)), "trailing");
+        assert_eq!(match_result(1, 1, Some(150)), "tied");
+        // Overtime (> 5 minutes) must still count as live.
+        assert_eq!(match_result(3, 2, Some(420)), "leading");
+        assert_eq!(match_result(2, 1, Some(0)), "won");
+        assert_eq!(match_result(1, 2, Some(0)), "lost");
+        assert_eq!(match_result(1, 1, Some(0)), "drawn");
+        assert_eq!(match_result(2, 1, None), "won");
+    }
+
+    #[test]
+    fn score_diff_formats_positive_zero_and_negative_signs() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let settings = ApplicationSettings::default();
+
+        crate::scoreboard::publish(crate::scoreboard::ScoreboardReading {
+            detected: true,
+            score: Some(4),
+            opponent_score: Some(2),
+            clock_secs: Some(60),
+        });
+        assert_eq!(
+            expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
+            "+2"
+        );
+
+        crate::scoreboard::publish(crate::scoreboard::ScoreboardReading {
+            detected: true,
+            score: Some(2),
+            opponent_score: Some(2),
+            clock_secs: Some(60),
+        });
+        assert_eq!(
+            expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
+            "0"
+        );
+
+        crate::scoreboard::publish(crate::scoreboard::ScoreboardReading {
+            detected: true,
+            score: Some(1),
+            opponent_score: Some(2),
+            clock_secs: Some(60),
+        });
+        assert_eq!(
+            expand_slot_tokens("{score_diff}", &settings, "P", ChatChannel::Team),
+            "-1"
+        );
+        crate::scoreboard::clear_live();
+    }
+
     /// A live reading replaces the manual counter, and the clock is written as minutes:seconds.
     #[test]
     fn tokens_use_the_scoreboard_when_it_is_live() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let settings = ApplicationSettings::default();
         crate::scoreboard::publish(crate::scoreboard::ScoreboardReading {
             detected: true,
@@ -1282,12 +1412,12 @@ mod tests {
             clock_secs: Some(264),
         });
         let out = expand_slot_tokens(
-            "{score} {clock} {time} {match}",
+            "{score} {clock} {time} {match} {opponent_score} {score_diff} {result}",
             &settings,
             "P",
             ChatChannel::Team,
         );
-        assert_eq!(out, "2 4:24 4:24 2-1");
+        assert_eq!(out, "2 4:24 4:24 2-1 1 +1 leading");
         crate::scoreboard::clear_live();
         // A reading that is not a scoreboard must not be used.
         crate::scoreboard::publish(crate::scoreboard::ScoreboardReading::default());

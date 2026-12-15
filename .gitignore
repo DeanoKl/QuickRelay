@@ -25,6 +25,7 @@ prompt.md
 APP_BLUEPRINT.md
 HANDOFF.md
 TASK_STATE.md
+prompt-scoreboard-overlays.md
 
 # --- Local launch helpers with machine-specific paths ---------------------
 # (Launch QuickRelay.bat is portable and useful to others, so it is committed.)

@@ -90,7 +90,9 @@ function ScoreboardPanel({ settings, onUpdate }: Props) {
       <h3 style={{ marginTop: 0 }}>Scoreboard reading</h3>
       <p style={{ color: "var(--text-secondary)", fontSize: "11px", margin: "0 0 12px" }}>
         QuickRelay can look at the scoreboard on screen and read the score and match clock, so
-        <code>{"{score}"}</code>, <code>{"{clock}"}</code> and <code>{"{time}"}</code> fill themselves
+        <code>{"{score}"}</code>, <code>{"{clock}"}</code>, <code>{"{time}"}</code>,{" "}
+        <code>{"{opponent_score}"}</code>, <code>{"{score_diff}"}</code>, and{" "}
+        <code>{"{result}"}</code> fill themselves
         in. It only ever reads those pixels — never the game itself.
       </p>
 

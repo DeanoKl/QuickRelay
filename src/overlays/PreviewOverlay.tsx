@@ -14,6 +14,7 @@ import type {
 import { DIRECTIONS } from "../utils/presetHelpers";
 import { applyAppearance } from "../utils/themeApply";
 import { DPadIcon } from "../components/DPadIcon";
+import { SnapGuides } from "./SnapGuides";
 
 export function PreviewOverlay() {
   const [settings, setSettings] = useState<ApplicationSettings | null>(null);
@@ -87,6 +88,7 @@ export function PreviewOverlay() {
       data-tauri-drag-region={!locked ? "" : undefined}
       onMouseDown={handleMouseDown}
       style={{
+        position: "relative",
         height: "100vh",
         padding: "10px 12px",
         opacity: settings.overlays.preview.opacity,
@@ -98,6 +100,7 @@ export function PreviewOverlay() {
         cursor: locked ? "default" : "move",
       }}
     >
+      <SnapGuides initialX={settings.overlays.preview.x} initialY={settings.overlays.preview.y} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px", marginBottom: "6px" }}>
         <span style={{ color: "var(--accent-cyan)", fontWeight: 700 }}>{menu.toUpperCase()} MENU</span>
         <span style={{ color: "var(--accent-amber)", display: "flex", alignItems: "center", gap: "5px" }}>

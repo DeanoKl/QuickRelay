@@ -1,14 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import type {
   AppearanceSettings,
+  KickoffWarningSettings,
   LoopbackPayload,
   OverlaySettings,
+  ScoreboardReading,
   StatusChangedPayload,
 } from "../types";
 import { applyAppearance } from "../utils/themeApply";
+import { formatClock } from "../utils/formatClock";
+import { DEFAULT_KICKOFF_THRESHOLDS, kickoffPhase, type KickoffPhase } from "../utils/kickoff";
+import { SnapGuides } from "./SnapGuides";
 
 export function StatusOverlay() {
   const [status, setStatus] = useState<StatusChangedPayload>({
@@ -24,12 +29,25 @@ export function StatusOverlay() {
   const [opacity, setOpacity] = useState(0.9);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [onAir, setOnAir] = useState(false);
+  const [phase, setPhase] = useState<KickoffPhase>("none");
+  const [clockSecs, setClockSecs] = useState<number | null>(null);
+  const [coords, setCoords] = useState({ x: 0.02, y: 0.03 });
+  const warningRef = useRef<KickoffWarningSettings>({
+    enabled: true,
+    warn_secs: DEFAULT_KICKOFF_THRESHOLDS.warn,
+    urgent_secs: DEFAULT_KICKOFF_THRESHOLDS.urgent,
+  });
+  const expiredTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     api.getSettings().then((s) => {
       applyAppearance(s.appearance);
       setLocked(s.overlays.locked);
       setOpacity(s.overlays.status.opacity);
+      setCoords({ x: s.overlays.status.x, y: s.overlays.status.y });
+      if (s.kickoff_warning) {
+        warningRef.current = s.kickoff_warning;
+      }
       const active = s.presets.find((p) => p.id === s.active_preset_id);
       const effChannel =
         active && active.default_channel !== "Inherit"
@@ -63,13 +81,43 @@ export function StatusOverlay() {
     const unlistenLoopback = listen<LoopbackPayload>("quickrelay://loopback-level", (e) => {
       setOnAir(e.payload.playing);
     });
+    const unlistenScoreboard = listen<ScoreboardReading>("quickrelay://scoreboard-updated", (e) => {
+      const r = e.payload;
+      if (!r.detected) {
+        setClockSecs(null);
+        return;
+      }
+      setClockSecs(r.clock_secs);
+      const kw = warningRef.current;
+      if (!kw.enabled) {
+        setPhase("none");
+        return;
+      }
+      const next = kickoffPhase(r.clock_secs, { warn: kw.warn_secs, urgent: kw.urgent_secs });
+      if (next === "expired") {
+        setPhase("expired");
+        if (expiredTimerRef.current !== null) window.clearTimeout(expiredTimerRef.current);
+        expiredTimerRef.current = window.setTimeout(() => {
+          expiredTimerRef.current = null;
+          setPhase("none");
+        }, 5000);
+      } else {
+        if (next !== "none" && expiredTimerRef.current !== null) {
+          window.clearTimeout(expiredTimerRef.current);
+          expiredTimerRef.current = null;
+        }
+        setPhase(next);
+      }
+    });
 
     return () => {
+      if (expiredTimerRef.current !== null) window.clearTimeout(expiredTimerRef.current);
       void unlistenAppearance.then((f) => f());
       void unlistenOverlay.then((f) => f());
       void unlistenStatus.then((f) => f());
       void unlistenSend.then((f) => f());
       void unlistenLoopback.then((f) => f());
+      void unlistenScoreboard.then((f) => f());
     };
   }, []);
 
@@ -81,6 +129,8 @@ export function StatusOverlay() {
 
   return (
     <div
+      className="status-overlay"
+      data-phase={warningRef.current.enabled ? phase : "none"}
       data-tauri-drag-region={!locked ? "" : undefined}
       onMouseDown={handleMouseDown}
       style={{
@@ -101,11 +151,21 @@ export function StatusOverlay() {
         cursor: locked ? "default" : "move",
       }}
     >
+      <SnapGuides initialX={coords.x} initialY={coords.y} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px", minHeight: 0 }}>
         <span style={{ fontWeight: 700, color: status.enabled ? "var(--accent-cyan)" : "var(--accent-red)", whiteSpace: "nowrap" }}>
           {status.enabled ? "QUICKRELAY ON" : "PAUSED"}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          {phase === "expired" ? (
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--accent-red)", fontWeight: 700 }}>
+              match over
+            </span>
+          ) : clockSecs !== null ? (
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-secondary)" }}>
+              {formatClock(clockSecs)}
+            </span>
+          ) : null}
           {onAir && (
             <span
               title="Sound is going out: your mic is likely open and transmitting game audio."

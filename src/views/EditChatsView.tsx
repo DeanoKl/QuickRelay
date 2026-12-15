@@ -24,6 +24,9 @@ export const SLOT_TOKEN_HELP: Array<{ token: string; label: string; sample: stri
   { token: "{channel}", label: "Channel being sent to", sample: "Team" },
   { token: "{preset}", label: "Active preset name", sample: "Ranked" },
   { token: "{match}", label: "Both scores", sample: "2-1" },
+  { token: "{opponent_score}", label: "Opponent goals this match", sample: "1" },
+  { token: "{score_diff}", label: "Your goals minus theirs", sample: "+2" },
+  { token: "{result}", label: "won / lost / drawn, or leading / trailing / tied while the clock runs", sample: "won" },
 ];
 
 export function EditChatsView({ settings, onUpdate }: Props) {

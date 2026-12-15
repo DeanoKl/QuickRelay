@@ -11,6 +11,9 @@ use crate::models::ScoreboardSettings;
 use std::sync::Arc;
 
 /// What the scoreboard shows right now.
+///
+/// Reserved future stage (`SCOREBOARD_STAGE_NOTE`): once OCR supports player nameplates,
+/// `ScoreboardReading` will gain `pub player: Option<String>` to power a `{player}` slot token.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScoreboardReading {
     pub detected: bool,
@@ -79,10 +82,23 @@ fn set_error(message: Option<String>) {
 /// Samples the scoreboard until the app exits, following the settings on every tick.
 ///
 /// The capture costs a few milliseconds, so it runs on its own thread at a relaxed rate instead of
-/// on the input path: slot sends must never wait for the screen.
-pub fn spawn_sampler(settings: Arc<std::sync::Mutex<crate::models::ApplicationSettings>>) {
+/// on the input path: slot sends must never wait for the screen. Emits
+/// `quickrelay://scoreboard-updated` with the latest `ScoreboardReading` whenever the reading
+/// changes (deduplicated, at most ~4 Hz).
+pub fn spawn_sampler(
+    app: tauri::AppHandle,
+    settings: Arc<std::sync::Mutex<crate::models::ApplicationSettings>>,
+) {
+    use tauri::Emitter;
     std::thread::spawn(move || {
         let mut tracker = MatchTracker::default();
+        let mut last_emitted: Option<ScoreboardReading> = None;
+        let mut emit_if_changed = |reading: ScoreboardReading| {
+            if last_emitted != Some(reading) {
+                last_emitted = Some(reading);
+                let _ = app.emit("quickrelay://scoreboard-updated", reading);
+            }
+        };
         loop {
             let config = settings
                 .lock()
@@ -91,7 +107,9 @@ pub fn spawn_sampler(settings: Arc<std::sync::Mutex<crate::models::ApplicationSe
             if !config.enabled || config.width <= 0 || config.height <= 0 {
                 // Nothing to read: let the tokens fall back to the manual counter.
                 set_error(None);
-                publish(ScoreboardReading::default());
+                let blank = ScoreboardReading::default();
+                publish(blank);
+                emit_if_changed(blank);
                 tracker = MatchTracker::default();
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 continue;
@@ -102,6 +120,7 @@ pub fn spawn_sampler(settings: Arc<std::sync::Mutex<crate::models::ApplicationSe
                     Some(reading) => {
                         set_error(None);
                         publish(reading);
+                        emit_if_changed(reading);
                         // A finished match resets the per-match tally the tokens read from.
                         let _ = tracker.observe(&reading);
                     }
@@ -110,6 +129,7 @@ pub fn spawn_sampler(settings: Arc<std::sync::Mutex<crate::models::ApplicationSe
             }
             #[cfg(not(windows))]
             {
+                let _ = &mut emit_if_changed;
                 set_error(Some("Scoreboard reading is only available on Windows".to_string()));
             }
             std::thread::sleep(std::time::Duration::from_millis(250));

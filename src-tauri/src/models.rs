@@ -327,6 +327,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_clock_overlay() -> OverlayWidgetConfig {
+    OverlayWidgetConfig {
+        enabled: false,
+        x: 0.42,
+        y: 0.88,
+        width: 300.0,
+        height: 96.0,
+        opacity: 0.9,
+        font_scale: 1.0,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverlaySettings {
     pub locked: bool,
@@ -334,9 +346,34 @@ pub struct OverlaySettings {
     pub only_show_in_game: bool,
     #[serde(default = "default_true")]
     pub hide_when_paused: bool,
+    #[serde(default = "default_true")]
+    pub show_snap_guides: bool,
     pub status: OverlayWidgetConfig,
     pub preview: OverlayWidgetConfig,
     pub counter: OverlayWidgetConfig,
+    #[serde(default = "default_clock_overlay")]
+    pub clock: OverlayWidgetConfig,
+}
+
+impl OverlaySettings {
+    /// Resets positions and sizes to defaults while preserving lock/visibility toggles.
+    pub fn reset_preserving_toggles(&self) -> Self {
+        let defaults = Self::default();
+        let keep_enabled = |orig: &OverlayWidgetConfig, fresh: OverlayWidgetConfig| OverlayWidgetConfig {
+            enabled: orig.enabled,
+            ..fresh
+        };
+        Self {
+            locked: self.locked,
+            only_show_in_game: self.only_show_in_game,
+            hide_when_paused: self.hide_when_paused,
+            show_snap_guides: self.show_snap_guides,
+            status: keep_enabled(&self.status, defaults.status),
+            preview: keep_enabled(&self.preview, defaults.preview),
+            counter: keep_enabled(&self.counter, defaults.counter),
+            clock: keep_enabled(&self.clock, defaults.clock),
+        }
+    }
 }
 
 impl Default for OverlaySettings {
@@ -345,6 +382,7 @@ impl Default for OverlaySettings {
             locked: true,
             only_show_in_game: false,
             hide_when_paused: true,
+            show_snap_guides: true,
             status: OverlayWidgetConfig {
                 enabled: true,
                 x: 0.02,
@@ -372,6 +410,7 @@ impl Default for OverlaySettings {
                 opacity: 0.9,
                 font_scale: 1.0,
             },
+            clock: default_clock_overlay(),
         }
     }
 }
@@ -535,6 +574,35 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// Countdown/kickoff warning thresholds on the Status overlay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KickoffWarningSettings {
+    pub enabled: bool,
+    pub warn_secs: u32,
+    pub urgent_secs: u32,
+}
+
+impl KickoffWarningSettings {
+    /// Ensures `warn_secs >= 2` and `urgent_secs < warn_secs` so the UI never has overlapping phases.
+    pub fn clamp(&mut self) {
+        self.warn_secs = self.warn_secs.max(2);
+        if self.urgent_secs >= self.warn_secs {
+            self.urgent_secs = self.warn_secs - 1;
+        }
+    }
+}
+
+impl Default for KickoffWarningSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            warn_secs: 30,
+            urgent_secs: 10,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApplicationSettings {
     pub schema_version: u32,
@@ -569,6 +637,8 @@ pub struct ApplicationSettings {
     /// Screen capture of the in-game scoreboard, used for `{score}` and `{time}`.
     #[serde(default)]
     pub scoreboard: ScoreboardSettings,
+    #[serde(default)]
+    pub kickoff_warning: KickoffWarningSettings,
     pub session_counter: SessionCounterState,
 }
 
@@ -612,6 +682,7 @@ impl Default for ApplicationSettings {
             sounds: SoundSettings::default(),
             loopback_meter: LoopbackMeterSettings::default(),
             scoreboard: ScoreboardSettings::default(),
+            kickoff_warning: KickoffWarningSettings::default(),
             session_counter: SessionCounterState::default(),
         }
     }
@@ -893,5 +964,64 @@ impl SessionHistory {
             ));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_settings_without_clock_snap_guides_or_kickoff_deserializes() {
+        let mut val = serde_json::to_value(ApplicationSettings::default()).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        obj.remove("kickoff_warning");
+        let ov = obj.get_mut("overlays").unwrap().as_object_mut().unwrap();
+        ov.remove("clock");
+        ov.remove("show_snap_guides");
+
+        let parsed: ApplicationSettings = serde_json::from_value(val).unwrap();
+        assert!(!parsed.overlays.clock.enabled);
+        assert_eq!(parsed.overlays.clock.width, 300.0);
+        assert!(parsed.overlays.show_snap_guides);
+        assert!(parsed.kickoff_warning.enabled);
+        assert_eq!(parsed.kickoff_warning.warn_secs, 30);
+        assert_eq!(parsed.kickoff_warning.urgent_secs, 10);
+    }
+
+    #[test]
+    fn reset_preserving_toggles_keeps_clock_enabled_and_resets_position() {
+        let mut ov = OverlaySettings::default();
+        ov.clock.enabled = true;
+        ov.clock.x = 0.1;
+        ov.clock.y = 0.2;
+        ov.show_snap_guides = false;
+
+        let reset = ov.reset_preserving_toggles();
+        assert!(reset.clock.enabled);
+        assert!(!reset.show_snap_guides);
+        assert_eq!(reset.clock.x, OverlaySettings::default().clock.x);
+        assert_eq!(reset.clock.y, OverlaySettings::default().clock.y);
+    }
+
+    #[test]
+    fn kickoff_warning_clamp_enforces_urgent_below_warn() {
+        let mut kw = KickoffWarningSettings {
+            enabled: true,
+            warn_secs: 15,
+            urgent_secs: 20,
+        };
+        kw.clamp();
+        assert_eq!(kw.warn_secs, 15);
+        assert_eq!(kw.urgent_secs, 14);
+
+        let mut tiny = KickoffWarningSettings {
+            enabled: true,
+            warn_secs: 0,
+            urgent_secs: 5,
+        };
+        tiny.clamp();
+        assert_eq!(tiny.warn_secs, 2);
+        assert_eq!(tiny.urgent_secs, 1);
     }
 }

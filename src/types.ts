@@ -99,9 +99,17 @@ export interface OverlaySettings {
   locked: boolean;
   only_show_in_game?: boolean;
   hide_when_paused?: boolean;
+  show_snap_guides?: boolean;
   status: OverlayWidgetConfig;
   preview: OverlayWidgetConfig;
   counter: OverlayWidgetConfig;
+  clock?: OverlayWidgetConfig;
+}
+
+export interface KickoffWarningSettings {
+  enabled: boolean;
+  warn_secs: number;
+  urgent_secs: number;
 }
 
 export interface ChimeChannelConfig {
@@ -183,6 +191,7 @@ export interface ApplicationSettings {
   loopback_meter: LoopbackMeterSettings;
   session_counter: SessionCounterState;
   scoreboard: ScoreboardSettings;
+  kickoff_warning?: KickoffWarningSettings;
 }
 
 export interface SessionEntry {

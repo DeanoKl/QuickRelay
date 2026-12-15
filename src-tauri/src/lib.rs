@@ -15,7 +15,7 @@ use config::AppRuntimeConfig;
 use input_win32::{ControllerInfo, InputRuntime, StatusChangedPayload};
 use models::{
     ApplicationSettings, BackupRecord, ChatChannel, ChimeKind, GameProfile, OverlaySettings,
-    OverlayWidgetConfig, Preset, SessionHistory,
+    Preset, SessionHistory,
 };
 use overlay_win32::{sync_overlay_windows, update_overlay_position_from_physical};
 use serde::Serialize;
@@ -167,8 +167,9 @@ fn get_settings(state: tauri::State<'_, AppState>) -> Result<ApplicationSettings
 fn save_settings(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
-    new_settings: ApplicationSettings,
+    mut new_settings: ApplicationSettings,
 ) -> Result<BackupRecord, String> {
+    new_settings.kickoff_warning.clamp();
     let result = (|| {
         let (startup_changed, enabled_changed) = {
             let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
@@ -655,19 +656,7 @@ fn reset_overlay_positions(
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let prev = guard.overlays.clone();
         // Reset positions and sizes, and keep only whether each widget is shown.
-        let defaults = OverlaySettings::default();
-        let keep_enabled = |orig: &OverlayWidgetConfig, fresh: OverlayWidgetConfig| OverlayWidgetConfig {
-            enabled: orig.enabled,
-            ..fresh
-        };
-        let fresh = OverlaySettings {
-            locked: prev.locked,
-            only_show_in_game: prev.only_show_in_game,
-            hide_when_paused: prev.hide_when_paused,
-            status: keep_enabled(&prev.status, defaults.status),
-            preview: keep_enabled(&prev.preview, defaults.preview),
-            counter: keep_enabled(&prev.counter, defaults.counter),
-        };
+        let fresh = prev.reset_preserving_toggles();
         guard.overlays = fresh;
         guard.clone()
     };
@@ -1103,7 +1092,7 @@ pub fn run() {
             let runtime_config = Arc::clone(&runtime.runtime_config);
 
             // Reads the scoreboard from the screen for `{score}` / `{clock}` and match tracking.
-            scoreboard::spawn_sampler(Arc::clone(&settings));
+            scoreboard::spawn_sampler(app.handle().clone(), Arc::clone(&settings));
 
             // Lets keyboard triggers tell "the QuickRelay window is focused" apart from the game.
             #[cfg(windows)]

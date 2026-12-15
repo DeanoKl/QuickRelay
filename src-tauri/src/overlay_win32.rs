@@ -44,6 +44,14 @@ pub fn sync_overlay_windows(
         locked,
         !hide_locked_overlays,
     );
+    sync_one(
+        app,
+        "overlay-clock",
+        "clock",
+        &settings.overlays.clock,
+        locked,
+        !hide_locked_overlays,
+    );
     let _ = app.emit("quickrelay://overlays-updated", &settings.overlays);
 }
 
@@ -76,6 +84,7 @@ fn widget_cfg<'a>(settings: &'a ApplicationSettings, label: &str) -> Option<&'a 
         "overlay-status" => Some(&settings.overlays.status),
         "overlay-preview" => Some(&settings.overlays.preview),
         "overlay-counter" => Some(&settings.overlays.counter),
+        "overlay-clock" => Some(&settings.overlays.clock),
         _ => None,
     }
 }
@@ -113,7 +122,7 @@ pub fn update_overlay_position_from_physical(
     }
 
     // 2. Snap to other enabled overlay windows (edges & alignments).
-    for other_label in ["overlay-status", "overlay-preview", "overlay-counter"] {
+    for other_label in ["overlay-status", "overlay-preview", "overlay-counter", "overlay-clock"] {
         if other_label == label {
             continue;
         }
@@ -169,6 +178,11 @@ pub fn update_overlay_position_from_physical(
         "overlay-counter" => {
             settings.overlays.counter.x = norm_x;
             settings.overlays.counter.y = norm_y;
+            true
+        }
+        "overlay-clock" => {
+            settings.overlays.clock.x = norm_x;
+            settings.overlays.clock.y = norm_y;
             true
         }
         _ => false,

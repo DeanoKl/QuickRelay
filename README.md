@@ -17,9 +17,21 @@ QuickRelay only sends input when the configured target executable (for example, 
 - **Controller & Keyboard Engine:** XInput polling, WinMM joystick fallback, keyboard bindings (including F13–F24 for rebound pads), a Listen/Clear/Cancel input recorder, and `Single`, `Double`, `Triple`, and `Hold` press modes.
 - **Single-Button Menu Mode:** A direction with only one trigger repeats, so one button press opens the category and the next picks a message. The Controls page marks those bindings `REPEATS OK` and switches the behavior off as soon as you add a second trigger for the same direction.
 - **Keyboard Trigger Scope:** Keyboard triggers fire only while the target game is focused by default. You can also allow them while the QuickRelay window is focused, or in every app.
-- **Three Click-Through Overlays:** Application Status, Quick Chat Preview (hidden until a quick-chat direction is pressed), and Session Score Counter. Supports Lock/Unlock dragging, edge and overlay snapping, per-overlay opacity, and an **Only show overlays while in-game** mode.
+- **Four Click-Through Overlays:** Application Status (with configurable kickoff/countdown warning ring pulse), Quick Chat Preview (hidden until a quick-chat direction is pressed), Session Score Counter, and Match Clock. Supports Lock/Unlock dragging with a live 12x8 alignment grid, 16 px screen-edge/overlay snap guides, per-overlay opacity, and an **Only show overlays while in-game** mode.
 - **Session History:** Every committed `+`/`-` adjustment is recorded with matches played, wins, losses, net score, and best and current streaks, plus CSV export through a save dialog.
-- **Slot Templates:** Write `{time}`, `{score}`, `{clock}`, `{match}`, `{channel}` or `{preset}` anywhere in a slot and it is filled in when the message is sent, so one slot can read "GG, {score} at {time}" without being edited mid-match. The Quick Chats page shows a clickable palette of every token with an example, and inserts it at your cursor.
+- **Slot Templates:** Insert live tokens anywhere in a slot and they expand when the message is sent without leaving empty placeholders:
+
+  | Token | Meaning | Fallback |
+  | :--- | :--- | :--- |
+  | `{time}` | Match clock if live, else wall clock (`HH:MM`) | Wall clock |
+  | `{score}` | Your goals (or manual session counter) | Session counter |
+  | `{clock}` | Match clock (`M:SS`) | `--:--` |
+  | `{channel}` | Active chat channel (`All` / `Team` / `Party`) | Active channel |
+  | `{preset}` | Active preset name | Active preset |
+  | `{match}` | Combined score (`2-1`) | `--` |
+  | `{opponent_score}` | Opponent goals | `-` |
+  | `{score_diff}` | Signed goal difference (`+2`, `0`, `-1`) | `-` |
+  | `{result}` | `leading`/`trailing`/`tied` while clock > 0, else `won`/`lost`/`drawn` | `-` |
 - **Automatic score and match clock:** Point QuickRelay at your scoreboard strip in Options and it reads the digits off the screen, so `{score}` becomes your goals this match and `{time}` becomes the match clock (`{clock}` and `{match}` cover the same ground). Selecting the region works like a screenshot tool: press "Select region", drag a box around the blue score, clock and orange score, and you are done — no coordinates to type. Reading is pure screen pixels — the game's process and memory are never touched. "Test this region" and "Save what it sees as PNG" check that the digits are being read.
 - **Hold Hint:** While a Hold binding is being held, the preview overlay shows a progress bar instead of leaving you to guess how long is needed.
 - **Panic Key:** One key (for example `F12`) instantly hides the window, pauses QuickRelay, and hides the overlays. The key is kept away from the game while pressed. Pausing this way is temporary; it is not written to disk, so restarting the app does not leave it silently off.
