@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "../api";
 import { ThemeColorPicker } from "../components/ThemeColorPicker";
 import type { ApplicationSettings, KickoffWarningSettings, OverlayWidgetConfig } from "../types";
@@ -20,6 +21,18 @@ const DEFAULT_CLOCK_WIDGET: OverlayWidgetConfig = {
 };
 
 export function OverlaysView({ settings, onUpdate }: Props) {
+  const [guideReport, setGuideReport] = useState<string | null>(null);
+
+  /** Prints where the guide window really is, so a stretched layer can be diagnosed from numbers. */
+  const showGuideReport = async () => {
+    try {
+      const lines = await api.snapGuideWindowReport();
+      setGuideReport(lines ? lines.join("\n") : "The guide window is not open.");
+    } catch (e) {
+      setGuideReport(`Could not read the guide window: ${String(e)}`);
+    }
+  };
+
   const toggleLock = async () => {
     const nextLocked = !settings.overlays.locked;
     await api.setOverlaysLocked(nextLocked);
@@ -93,7 +106,9 @@ export function OverlaysView({ settings, onUpdate }: Props) {
         <div>
           <strong>Overlay Layout Mode</strong>
           <div style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
-            Locked overlays are click-through during matches. Unlock to drag and snap to edges or other overlays.
+            Locked overlays are click-through during matches. Unlock to drag; they snap to screen
+            edges, the screen centre, the thirds, the quarters, the golden-ratio lines and the other
+            overlays' edges and centres.
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "14px", marginTop: "8px" }}>
             <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
@@ -137,8 +152,38 @@ export function OverlaysView({ settings, onUpdate }: Props) {
             </label>
           </div>
           <div style={{ color: "var(--text-muted)", fontSize: "11px", marginTop: "6px" }}>
-            Overlays snap within 16 px of screen edges and other overlays; guides never show during play.
+            Overlays snap within 16 px of the screen centre, thirds, quarters, golden-ratio lines and
+            each other's edges. While unlocked, a full-screen layer draws those lines where they
+            really are, and each overlay shows its position; guides never show during play.
           </div>
+          {!settings.overlays.locked && (
+            <div style={{ marginTop: "6px", display: "flex", gap: "8px", alignItems: "center" }}>
+              <button className="btn" onClick={() => void showGuideReport()}>
+                Guide Window Report
+              </button>
+              <span style={{ color: "var(--text-muted)", fontSize: "11px" }}>
+                Window rect vs. screen rect, in physical pixels.
+              </span>
+            </div>
+          )}
+          {guideReport && (
+            <pre
+              style={{
+                marginTop: "8px",
+                padding: "8px",
+                background: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: "var(--radius-md)",
+                fontSize: "11px",
+                lineHeight: 1.5,
+                fontFamily: "var(--font-mono)",
+                whiteSpace: "pre-wrap",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {guideReport}
+            </pre>
+          )}
         </div>
         <div style={{ display: "flex", gap: "8px" }}>
           <button

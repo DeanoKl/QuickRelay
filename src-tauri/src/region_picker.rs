@@ -73,8 +73,15 @@ pub fn pick_region(app: &AppHandle) -> Result<(i32, i32, i32, i32), String> {
         .build()
         .map_err(|e| format!("Could not open the selection window: {e}"))?;
 
+    // Same rule as the guide layer: position is physical, size has to be given in logical pixels or
+    // it gets multiplied by the DPI factor again. A slightly over-sized picker is harmless.
+    let scale = crate::overlay_win32::scale_at_point(app, vx.saturating_add((vw / 2) as i32), vy.saturating_add((vh / 2) as i32));
     let _ = window.set_position(tauri::PhysicalPosition::new(vx, vy));
-    let _ = window.set_size(tauri::PhysicalSize::new(vw, vh));
+    let _ = window.set_size(tauri::LogicalSize::new(
+        (vw as f64 / scale).round(),
+        (vh as f64 / scale).round(),
+    ));
+    let _ = window.set_position(tauri::PhysicalPosition::new(vx, vy));
     let _ = window.set_focus();
     let _ = window.show();
 
@@ -135,7 +142,7 @@ pub fn submit_selection_from_window(
 }
 
 #[cfg(windows)]
-fn virtual_screen_rect(app: &AppHandle) -> (i32, i32, u32, u32) {
+pub fn virtual_screen_rect(app: &AppHandle) -> (i32, i32, u32, u32) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN,

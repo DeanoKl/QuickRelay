@@ -106,8 +106,52 @@ export interface OverlaySettings {
   clock?: OverlayWidgetConfig;
 }
 
-export interface KickoffWarningSettings {
-  enabled: boolean;
+/** Snap lines the backend lands an overlay on, in physical pixels. */
+export interface SnapTargets {
+  left: number;
+  center_x: number;
+  right: number;
+  third_x: number;
+  two_thirds_x: number;
+  quarter_x: number;
+  three_quarters_x: number;
+  golden_x0: number;
+  golden_x1: number;
+  top: number;
+  center_y: number;
+  bottom: number;
+  third_y: number;
+  two_thirds_y: number;
+  quarter_y: number;
+  three_quarters_y: number;
+  golden_y0: number;
+  golden_y1: number;
+  distance: number;
+}
+
+export interface OverlayBox {
+  label: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The fixed screen layout the guide window draws. It depends only on the monitor and the saved
+ * overlay positions, never on which window is being dragged, so the lines stay put.
+ */
+export interface SnapGuideLayout {
+  monitor_x: number;
+  monitor_y: number;
+  monitor_width: number;
+  monitor_height: number;
+  targets: SnapTargets;
+  overlay_boxes: OverlayBox[];
+}
+
+export interface KickoffWarningSettings {  enabled: boolean;
   warn_secs: number;
   urgent_secs: number;
   vignette_enabled?: boolean;

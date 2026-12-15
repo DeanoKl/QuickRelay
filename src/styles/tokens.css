@@ -919,3 +919,179 @@ body,
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
 }
+
+/* Edit-mode hints inside an overlay: only the important lines that cross this window. */
+.snap-guides-hint {
+  position: absolute;
+  pointer-events: none;
+}
+
+.snap-guides-hint-center {
+  background: color-mix(in srgb, var(--accent-cyan) 30%, transparent);
+}
+
+.snap-guides-hint-third {
+  background: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+}
+
+.snap-guides-hint-quarter {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+
+.snap-guides-hint-golden {
+  background: color-mix(in srgb, var(--accent-amber) 16%, transparent);
+}
+
+.snap-guides-badge[data-snap="on"] {
+  border-color: color-mix(in srgb, var(--accent-cyan) 60%, transparent);
+}
+
+.snap-guides-badge-snap {
+  color: var(--accent-cyan);
+}
+
+/* Full-screen guide layer (its own click-through window, shown only while unlocked). */
+.snap-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  cursor: default;
+  background: color-mix(in srgb, var(--bg-canvas) 12%, transparent);
+}
+
+.snap-layer-grid {
+  position: absolute;
+  inset: 0;
+  --snap-line: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  background-image: repeating-linear-gradient(to right, var(--snap-line) 0 1px, transparent 1px calc(100% / 12)),
+    repeating-linear-gradient(to bottom, var(--snap-line) 0 1px, transparent 1px calc(100% / 8));
+}
+
+.snap-layer-inset {
+  position: absolute;
+  border: 1px dashed color-mix(in srgb, var(--accent-cyan) 32%, transparent);
+  border-radius: 2px;
+}
+
+.snap-line {
+  position: absolute;
+  pointer-events: none;
+}
+
+.snap-line-x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.snap-line-y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.snap-line-edge {
+  background: color-mix(in srgb, var(--text-primary) 26%, transparent);
+}
+
+.snap-line-quarter {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+
+.snap-line-x.snap-line-quarter,
+.snap-line-y.snap-line-quarter {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 4px,
+    color-mix(in srgb, var(--text-primary) 18%, transparent) 4px 8px
+  );
+}
+
+.snap-line-y.snap-line-quarter {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 4px,
+    color-mix(in srgb, var(--text-primary) 18%, transparent) 4px 8px
+  );
+}
+
+.snap-line-third {
+  background: color-mix(in srgb, var(--accent-cyan) 20%, transparent);
+}
+
+.snap-line-center {
+  background: color-mix(in srgb, var(--accent-cyan) 42%, transparent);
+}
+
+.snap-line-golden {
+  background: color-mix(in srgb, var(--accent-amber) 30%, transparent);
+}
+
+.snap-layer-box {
+  position: absolute;
+  border: 1px dashed color-mix(in srgb, var(--text-primary) 30%, transparent);
+  border-radius: var(--radius-md, 6px);
+  pointer-events: none;
+}
+
+.snap-layer-box-label {
+  position: absolute;
+  top: -1.28em;
+  left: 0;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-canvas) 70%, transparent);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.snap-layer-legend {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 10px;
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-canvas) 78%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+}
+
+.snap-layer-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.snap-line-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+}
+
+.snap-line-swatch.snap-line-center {
+  background: color-mix(in srgb, var(--accent-cyan) 60%, transparent);
+}
+
+.snap-line-swatch.snap-line-third {
+  background: color-mix(in srgb, var(--accent-cyan) 30%, transparent);
+}
+
+.snap-line-swatch.snap-line-quarter {
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
+}
+
+.snap-line-swatch.snap-line-golden {
+  background: color-mix(in srgb, var(--accent-amber) 45%, transparent);
+}
+
+.snap-line-swatch.snap-line-edge {
+  background: color-mix(in srgb, var(--text-primary) 40%, transparent);
+}

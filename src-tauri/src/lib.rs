@@ -631,6 +631,46 @@ fn preview_overlay_settings(app: AppHandle, overlays: OverlaySettings) {
     let _ = app.emit("quickrelay://overlays-updated", &overlays);
 }
 
+/// The fixed guide-line layout the full-screen edit layer draws while overlays are unlocked.
+#[tauri::command]
+fn snap_guide_layout(app: AppHandle) -> Option<overlay_win32::SnapGuideLayout> {
+    overlay_win32::snap_guide_layout(&app)
+}
+
+/// Where the guide layer ended up in physical pixels, next to what it should cover.
+///
+/// Kept as a command because a window can look "placed" in tauri's terms and still be the wrong size
+/// on screen once DPI scaling is applied.
+#[tauri::command]
+fn snap_guide_window_report(app: AppHandle) -> Option<Vec<String>> {
+    let win = app.get_webview_window(overlay_win32::SNAP_GUIDES_LABEL)?;
+    let (vx, vy, vw, vh) = crate::region_picker::virtual_screen_rect(&app);
+    let scale = overlay_win32::scale_at_point(&app, vx + (vw / 2) as i32, vy + (vh / 2) as i32);
+    let pos = win.outer_position().map(|p| (p.x, p.y)).unwrap_or((0, 0));
+    let size = win.inner_size().map(|s| (s.width, s.height)).unwrap_or((0, 0));
+    let mut lines = vec![
+        format!("virtual screen: origin ({vx}, {vy}) size {vw}x{vh}"),
+        format!("dpi scale at centre: {scale}"),
+        format!("window outer position: ({}, {})", pos.0, pos.1),
+        format!("window inner size: {}x{}", size.0, size.1),
+        format!("expected origin: ({vx}, {vy})"),
+        format!("expected size: {vw}x{vh}"),
+    ];
+    for m in app.available_monitors().unwrap_or_default() {
+        let p = m.position();
+        let s = m.size();
+        lines.push(format!(
+            "monitor: pos ({}, {}) size {}x{} scale {}",
+            p.x,
+            p.y,
+            s.width,
+            s.height,
+            m.scale_factor()
+        ));
+    }
+    Some(lines)
+}
+
 #[tauri::command]
 fn set_overlays_locked(
     app: AppHandle,
@@ -1221,6 +1261,8 @@ pub fn run() {
                             false,
                         );
                     }
+                    // Outline the overlay where it actually is, not only where it was last saved.
+                    overlay_win32::refresh_snap_guides(&app);
                     static MOVE_GEN: AtomicU64 = AtomicU64::new(0);
                     let gen = MOVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
                     std::thread::spawn(move || {
@@ -1250,6 +1292,7 @@ pub fn run() {
                                 };
                                 if let Some(overlays) = overlays_snapshot {
                                     let _ = app.emit("quickrelay://overlays-updated", &overlays);
+                                    overlay_win32::refresh_snap_guides(&app);
                                 }
                             }
                         }
@@ -1287,6 +1330,8 @@ pub fn run() {
             test_send_chat,
             set_overlays_locked,
             preview_overlay_settings,
+            snap_guide_layout,
+            snap_guide_window_report,
             reset_overlay_positions,
             list_backups,
             restore_backup,

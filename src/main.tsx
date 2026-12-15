@@ -7,6 +7,7 @@ import { PreviewOverlay } from "./overlays/PreviewOverlay";
 import { CounterOverlay } from "./overlays/CounterOverlay";
 import { ClockOverlay } from "./overlays/ClockOverlay";
 import { RegionPicker } from "./overlays/RegionPicker";
+import { SnapGuidesLayer } from "./overlays/SnapGuidesLayer";
 import { VignetteOverlay } from "./overlays/VignetteOverlay";
 
 const params = new URLSearchParams(window.location.search);
@@ -32,6 +33,8 @@ createRoot(document.getElementById("root")!).render(
       <RegionPicker />
     ) : overlay === "vignette" ? (
       <VignetteOverlay />
+    ) : overlay === "guides" ? (
+      <SnapGuidesLayer />
     ) : (
       <App />
     )}

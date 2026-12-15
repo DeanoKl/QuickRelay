@@ -1,4 +1,4 @@
-﻿import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import type {
   ApplicationSettings,
   BackupRecord,
@@ -13,6 +13,7 @@ import type {
   ScoreboardSettings,
   ScoreboardState,
   SessionHistory,
+  SnapGuideLayout,
 } from "./types";
 
 export const api = {
@@ -56,7 +57,10 @@ export const api = {
   previewOverlaySettings: (overlays: OverlaySettings) =>
     invoke<void>("preview_overlay_settings", { overlays }),
   resetOverlayPositions: () => invoke<OverlaySettings>("reset_overlay_positions"),
-
+  /** The fixed guide-line layout for the full-screen guide window. */
+  snapGuideLayout: () => invoke<SnapGuideLayout | null>("snap_guide_layout"),
+  /** Where the guide window actually is, in physical pixels, for diagnosing stretching. */
+  snapGuideWindowReport: () => invoke<string[] | null>("snap_guide_window_report"),
   listBackups: () => invoke<BackupRecord[]>("list_backups"),
   restoreBackup: (backupId: string) =>
     invoke<ApplicationSettings>("restore_backup", { backupId }),
