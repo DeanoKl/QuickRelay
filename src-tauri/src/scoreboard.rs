@@ -372,8 +372,7 @@ impl<'a> Crop<'a> {
         // background: a digit drawn on a plain field is only a few hundred pixels.
         let tallest = histogram.iter().copied().max().unwrap_or(1).max(1);
         let plateau = (background as usize..256)
-            .filter(|v| histogram[*v] > 0 && histogram[*v] as u64 * 50 >= tallest as u64)
-            .next_back()
+            .rfind(|v| histogram[*v] > 0 && histogram[*v] as u64 * 50 >= tallest as u64)
             .map(|v| v as u8);
         match plateau {
             Some(ink) => ink.saturating_sub(2).max(background.saturating_add(2)),
@@ -569,8 +568,8 @@ fn otsu_level(samples: &[u8]) -> Option<u8> {
     let mut sum_bg = 0f64;
     let mut best = -1f64;
     let mut best_t = min as usize;
-    for t in 0..255usize {
-        weight_bg += hist[t] as f64;
+    for (t, &count) in hist.iter().enumerate().take(255) {
+        weight_bg += count as f64;
         if weight_bg == 0.0 {
             continue;
         }
@@ -578,7 +577,7 @@ fn otsu_level(samples: &[u8]) -> Option<u8> {
         if weight_fg == 0.0 {
             break;
         }
-        sum_bg += t as f64 * hist[t] as f64;
+        sum_bg += t as f64 * count as f64;
         let mean_bg = sum_bg / weight_bg;
         let mean_fg = (sum_all - sum_bg) / weight_fg;
         let between = weight_bg * weight_fg * (mean_bg - mean_fg) * (mean_bg - mean_fg);
@@ -1403,8 +1402,12 @@ mod tests {
             (digit_height as f32 * 0.56) as usize,
         );
         let mut colon_column = blank.clone();
-        for y in colon_top..colon_bottom {
-            colon_column[y] = 200;
+        for pixel in colon_column
+            .iter_mut()
+            .take(colon_bottom)
+            .skip(colon_top)
+        {
+            *pixel = 200;
         }
 
         let mut columns: Vec<Vec<u8>> = Vec::new();

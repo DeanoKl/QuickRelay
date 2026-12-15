@@ -40,7 +40,7 @@ QuickRelay only sends input when the configured target executable (for example, 
 Clone the repository and install frontend dependencies:
 
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/DeanoKl/QuickRelay
 cd QuickRelay
 npm install
 ```
