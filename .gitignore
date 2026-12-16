@@ -5,7 +5,8 @@
 # is a build artifact, a local tool state, a secret or personal game data stays
 # on your machine.
 # ---------------------------------------------------------------------------
-
+.review/
+site/
 # --- Dependencies & build outputs -----------------------------------------
 node_modules/
 dist/
@@ -26,6 +27,7 @@ APP_BLUEPRINT.md
 HANDOFF.md
 TASK_STATE.md
 prompt-scoreboard-overlays.md
+agent/
 
 # --- Local launch helpers with machine-specific paths ---------------------
 # (Launch QuickRelay.bat is portable and useful to others, so it is committed.)
