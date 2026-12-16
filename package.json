@@ -2,6 +2,8 @@
   "name": "quickrelay",
   "private": true,
   "version": "0.1.0",
+  "description": "Local-first Windows utility for sending custom in-game chat messages with a controller or keyboard",
+  "homepage": "https://github.com/DeanoKl/QuickRelay",
   "license": "Apache-2.0",
   "author": "Checkontator",
   "type": "module",
