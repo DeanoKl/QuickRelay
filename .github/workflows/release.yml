@@ -12,15 +12,12 @@ on:
         default: 'main'
 
 jobs:
-  build-and-prepare:
+  build-and-release:
     runs-on: windows-latest
     permissions:
       contents: write
 
     steps:
-      - name: Cancel any running workflows
-        uses: sty cancel-in-progress@v5
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:

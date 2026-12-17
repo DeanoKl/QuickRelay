@@ -16,14 +16,10 @@ jobs:
       id-token: write
 
     steps:
-      - name: Cancel any running workflows
-        uses: sty cancel-in-progress@v5
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
