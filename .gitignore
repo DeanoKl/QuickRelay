@@ -6,7 +6,6 @@
 # on your machine.
 # ---------------------------------------------------------------------------
 .review/
-site/
 # --- Dependencies & build outputs -----------------------------------------
 node_modules/
 dist/
