@@ -10,12 +10,20 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
     steps:
-      - name: Checkout repository (include gitignored site/)
+      - name: Cancel any running workflows
+        uses: sty cancel-in-progress@v5
+
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # Ensure gitignored site/ folder is also checked out
           fetch-depth: 0
+          persist-credentials: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -23,8 +31,8 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Verify site/ folder exists
-        run: ls site/
+      - name: Verify site/ folder
+        run: ls -la site/
         working-directory: .
 
       - name: Install dependencies (site)
