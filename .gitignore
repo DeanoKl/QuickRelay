@@ -14,6 +14,9 @@ src-tauri/target/
 src-tauri/gen/
 *.tsbuildinfo
 vite.config.ts.timestamp-*
+MANUAL_TRIGGER_GUIDE.md
+DEPLOY_INSTRUCTIONS.md
+TRIGGER_DEPLOYMENT.md
 
 # --- AI agent / planning scratchpads (never published) --------------------
 # Prompts, skill bundles and planning docs are personal working material.
