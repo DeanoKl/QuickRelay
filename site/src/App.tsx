@@ -110,7 +110,7 @@ export function App() {
   }, []);
 
   return (
-    <div ref={root}>
+    <div ref={root} id="top">
       <a className="skip-link" href="#main">
         Skip to content
       </a>

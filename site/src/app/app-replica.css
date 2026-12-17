@@ -40,6 +40,12 @@
   isolation: isolate;
 }
 
+/* The app token reset makes nested .qr-shot elements fill their parent. Keep the
+   stage's direct child at its logical height so AppStage scales the full window. */
+.qr-stage > .qr-shot {
+  height: var(--qr-h);
+}
+
 /* The app's stylesheet is written for <html>/<body>; inside the replica the shell
    already owns those, so only the element-level rules need repeating. The shell
    sizes itself to the browser window (`height: 100vh`); here the window is the

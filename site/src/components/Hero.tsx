@@ -22,7 +22,6 @@ const UP_MESSAGES = UP_ROW.map((s) => s.text);
  */
 export function HeroWindow() {
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState(-1);
   const [sends, setSends] = useState(0);
   const [armed, setArmed] = useState<Direction | null>(null);
   const padRef = useRef<HTMLDivElement>(null);
@@ -30,16 +29,10 @@ export function HeroWindow() {
   const press = () => {
     if (!open) {
       setOpen(true);
-      setSelected(-1);
-      return;
-    }
-    if (selected < 0) {
-      setSelected(0);
       return;
     }
     setSends((n) => n + 1);
     setOpen(false);
-    setSelected(-1);
   };
 
   const pressRef = useRef(press);
@@ -53,6 +46,7 @@ export function HeroWindow() {
       const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       const onPad = el ? padRef.current?.contains(el) : false;
       if (typing || (el && el !== document.body && !onPad)) return;
+      if (e.repeat) return;
       if (e.key !== "ArrowUp" && e.key !== "Enter" && e.key !== " ") return;
       if (e.key === "Enter" && el?.tagName === "A") return;
       e.preventDefault();
@@ -83,7 +77,7 @@ export function HeroWindow() {
                 presets={["Ranked", "Casual", "1v1 Duel"]}
                 activePreset="Ranked"
                 menu="Primary"
-                slots={slotsFor(sends > 0 ? ["Up", 0] : null, UP_MESSAGES[selected >= 0 ? selected : 0] ?? null, "Team")}
+                slots={slotsFor(sends > 0 ? ["Up", 0] : null, UP_MESSAGES[0] ?? null, "Team")}
                 editing={sends > 0 ? ["Up", 0] : null}
                 channel="Team"
                 tokenHint={
@@ -115,8 +109,7 @@ export function HeroWindow() {
               Press <b>Up</b>: the Up category opens over the game.
             </>
           )}
-          {open && selected < 0 && <>Four messages. Press again to send Great pass!.</>}
-          {open && selected >= 0 && <>Sending…</>}
+          {open && <>Four messages. Press again to send Great pass!.</>}
           {!open && sends > 0 && <>Sent to team chat. Your thumb never left the stick.</>}
         </p>
         {sends > 0 && !open && (

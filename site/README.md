@@ -30,11 +30,6 @@ It prints `Site built: N files in dist/`, or the build error.
 Edit `site.css` while `vite preview` is serving and the process can crash with `EBUSY` on Windows;
 rebuild and preview again instead of running `dev` and `preview` at once.
 
-## Deploy it
-
-Upload `site/dist` to any static host. The build uses relative asset paths, so a GitHub Pages
-subfolder, Netlify, or Cloudflare Pages needs no configuration.
-
 ## The page
 
 | Section | Component | What it does |

@@ -123,11 +123,11 @@ export function FinalCta() {
             out of your way until a game is in front of you.
           </p>
           <div className="cta__actions">
-            <ButtonLink href={SITE.releases} variant="primary" size="lg" arrow>
-              Download the installer
+            <ButtonLink href={SITE.installer} variant="primary" size="lg" arrow>
+              Download installer (.exe)
             </ButtonLink>
-            <ButtonLink href={SITE.github} variant="secondary" size="lg">
-              Read the source
+            <ButtonLink href={SITE.portable} variant="secondary" size="lg">
+              Download portable ZIP
             </ButtonLink>
           </div>
         </div>

@@ -29,6 +29,8 @@ export const SITE = {
   disclaimer:
     "Independent open-source project. Not affiliated with Psyonix, Epic Games, or Rocket League.",
   fixture: "QuickRelay interface reproduced from the app; simulated interactions.",
+  installer: "https://github.com/DeanoKl/QuickRelay/releases/latest/download/QuickRelay-Setup.exe",
+  portable: "https://github.com/DeanoKl/QuickRelay/releases/latest/download/QuickRelay-Portable.zip",
   tagline: "Quick chat for Rocket League, sent from the controller you are already holding.",
   columns: [
     {
@@ -69,7 +71,7 @@ export const HERO = {
   install: { label: "Installer", version: "x64" },
   titleLines: ["Quick chat at", "controller speed."],
   lede: "Two D-Pad presses send any of 32 messages per preset. QuickRelay runs in the tray and types them into Rocket League while you keep both thumbs on the sticks.",
-  primary: { label: "Download the installer", href: SITE.releases },
+  primary: { label: "Download the installer", href: SITE.installer },
   secondary: { label: "See the walkthrough", href: "#walkthrough" },
   meta: [
     "Windows 10 and 11, x64",
@@ -359,8 +361,8 @@ export const HOW = {
 export const INSTALL = {
   heading: "Download QuickRelay",
   lede: "A Windows 10 or 11 x64 build. The installer installs for the current user and asks for no administrator rights.",
-  primary: { label: "Download the installer", href: SITE.releases },
-  secondary: { label: "Browse releases on GitHub", href: SITE.releases },
+  primary: { label: "Download installer (.exe)", href: SITE.installer },
+  secondary: { label: "Download portable ZIP", href: SITE.portable },
   facts: [
     { text: "Windows 10 / 11 x64, install or portable" },
     { text: "Free and open source, Apache 2.0" },
@@ -371,14 +373,14 @@ export const INSTALL = {
   buildNote: "Needs Rust stable with the MSVC toolchain, Node.js 20+, and WebView2 (preinstalled on Windows 11).",
   portableTitle: "Portable mode",
   portableBody:
-    "Drop an empty file named portable.flag next to quickrelay.exe and every preset and setting stays in a data folder you can carry on a USB stick.",
+    "Extract the portable ZIP and run QuickRelay.exe. It includes portable.flag, so presets, settings and backups stay in a data folder beside the app.",
 };
 
 export const FINAL_CTA = {
   title: "Keep your thumbs on the sticks.",
-  lede: "Install it before your next match. It takes about a minute, needs no admin rights, and you can uninstall it by deleting the folder.",
-  primary: { label: "Download the installer", href: SITE.releases },
-  secondary: { label: "Read the source", href: SITE.github },
+  lede: "Choose the installer for a standard Windows install, or the portable ZIP to extract and run without an installer.",
+  primary: { label: "Download the installer", href: SITE.installer },
+  secondary: { label: "Browse all releases", href: SITE.releases },
   manifest: [
     { key: "platform", value: "Windows 10 / 11, x64" },
     { key: "price", value: "Free" },

@@ -3,13 +3,10 @@ name: Create Release
 on:
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: 'Tag name (leave blank to use version from package.json)'
-        required: false
       target_branch:
-        description: 'Branch to build from'
+        description: Branch to build from
         required: false
-        default: 'main'
+        default: main
 
 jobs:
   build-and-release:
@@ -21,61 +18,77 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ inputs.target_branch || github.ref_name }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build frontend assets
-        run: npm run build
-
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          components: clippy
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Tauri release
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release
+      - name: Build Windows app and installers
+        run: npm run tauri build
 
-      - name: Verify build artifacts
+      - name: Read app version
+        id: version
+        shell: pwsh
         run: |
-          echo "Checking executable..."
-          ls -la src-tauri/target/release/quickrelay.exe
-          echo "Checking NSIS installer..."
-          ls -la src-tauri/target/release/bundle/nsis/QuickRelay_0.1.0_x64-setup.exe
-          echo "Checking MSI installer..."
-          ls -la src-tauri/target/release/bundle/msi/QuickRelay_0.1.0_x64_en-US.msi
+          $version = node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version"
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Could not read the app version from src-tauri/tauri.conf.json"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+
+      - name: Package release downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $assets = "release-assets"
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+
+          $executable = "src-tauri\target\release\quickrelay.exe"
+          $nsis = Get-ChildItem "src-tauri\target\release\bundle\nsis" -Filter "*.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "src-tauri\target\release\bundle\msi" -Filter "*.msi" | Select-Object -First 1
+
+          if (-not (Test-Path $executable)) { throw "Portable executable was not produced: $executable" }
+          if (-not $nsis) { throw "NSIS installer was not produced." }
+          if (-not $msi) { throw "MSI installer was not produced." }
+
+          Copy-Item $nsis.FullName "$assets\QuickRelay-Setup.exe"
+          Copy-Item $msi.FullName "$assets\QuickRelay.msi"
+
+          $portable = Join-Path $env:RUNNER_TEMP "QuickRelay-Portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          Copy-Item $executable (Join-Path $portable "QuickRelay.exe")
+          New-Item -ItemType File -Force -Path (Join-Path $portable "portable.flag") | Out-Null
+          @"
+          QuickRelay portable package
+
+          Extract this ZIP and run QuickRelay.exe. The included portable.flag keeps
+          presets, settings, and backups in the data folder beside the executable.
+
+          Windows 10/11 x64 and the Microsoft Edge WebView2 Runtime are required.
+          "@ | Set-Content -Path (Join-Path $portable "README.txt") -Encoding utf8
+
+          Compress-Archive -Path (Join-Path $portable "*") -DestinationPath "$assets\QuickRelay-Portable.zip" -CompressionLevel Optimal
+          Get-ChildItem $assets | Format-Table Name, Length
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag_name || 'v0.1.0' }}
-          name: "QuickRelay v${{ github.event.inputs.tag_name || '0.1.0' }}"
-          body: |
-            ## What's Changed
-
-            - Two-Stage Directional Grids
-            - Preset Management
-            - Controller & Keyboard Engine
-            - Single-Button Menu Mode
-            - Keyboard Trigger Scope
-            - Four Click-Through Overlays
-            - Session History
-            - Slot Templates
-            - Hold Hint
-            - Panic Key
-            - Loopback Warning
-            - Startup & Single Instance
-            - Theme Studio
-            - Sound Effects & Backups
-
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ inputs.target_branch || github.ref_name }}
+          name: QuickRelay v${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            src-tauri/target/release/quickrelay.exe
-            src-tauri/target/release/bundle/nsis/QuickRelay_0.1.0_x64-setup.exe
-            src-tauri/target/release/bundle/msi/QuickRelay_0.1.0_x64_en-US.msi
+            release-assets/QuickRelay-Setup.exe
+            release-assets/QuickRelay.msi
+            release-assets/QuickRelay-Portable.zip

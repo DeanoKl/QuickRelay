@@ -125,7 +125,7 @@ export function Walkthrough({ reduced }: WalkthroughProps) {
   // The story runs live only when the stage is actually pinned; below that the
   // stacked layout hands each step a settled frame instead.
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px) and (min-height: 40rem)");
+    const mq = window.matchMedia("(min-width: 1440px) and (min-height: 40rem)");
     const sync = () => setPinned(mq.matches);
     sync();
     mq.addEventListener("change", sync);
@@ -162,7 +162,7 @@ export function Walkthrough({ reduced }: WalkthroughProps) {
 
       const mm = gsap.matchMedia();
 
-      mm.add("(min-width: 1024px) and (min-height: 40rem)", () => {
+      mm.add("(min-width: 1440px) and (min-height: 40rem)", () => {
         const total = SCENE_MS.length;
         const st = ScrollTrigger.create({
           trigger: stage,
@@ -188,7 +188,7 @@ export function Walkthrough({ reduced }: WalkthroughProps) {
       });
 
       // Below the pin breakpoint the stage is a static stack; step each card in as it arrives.
-      mm.add("(max-width: 1023px), (max-height: 39.999rem)", () => {
+      mm.add("(max-width: 1439px), (max-height: 39.999rem)", () => {
         const steps = gsap.utils.toArray<HTMLElement>(".wt-mobile__step", root);
         const triggers = steps.map((el) =>
           ScrollTrigger.create({
@@ -344,8 +344,7 @@ export function Walkthrough({ reduced }: WalkthroughProps) {
       <div className="container wt-mobile">
         <div className="wt-mobile__intro">
           <p className="step-copy__body">
-            Each step shows one screen of the app. Tap a step to jump to it; the picture below
-            each title is the screen at that moment.
+            Each step pairs one screen with what happens at that moment.
           </p>
         </div>
         <div className="wt-mobile__list">

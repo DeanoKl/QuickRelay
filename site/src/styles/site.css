@@ -357,6 +357,7 @@ svg {
   transform-origin: left center;
 }
 .nav__cta {
+  display: none;
   margin-left: var(--space-2);
 }
 .nav__toggle {
@@ -402,6 +403,9 @@ svg {
 @media (min-width: 860px) {
   .nav__links {
     display: flex;
+  }
+  .nav__cta {
+    display: block;
   }
   .nav__toggle {
     display: none;
@@ -801,7 +805,7 @@ svg {
 .wt-mobile {
   display: none;
 }
-@media (min-width: 1024px) and (min-height: 40rem) {
+@media (min-width: 1440px) and (min-height: 40rem) {
   .wt__stage {
     display: grid; /* Pinned at the viewport top; the sticky nav floats above it, so the top       padding keeps the stage's own content clear of the bar. */
     height: 100dvh;
@@ -813,7 +817,7 @@ svg {
   }
 }
 @media (prefers-reduced-motion: reduce),
-  (max-width: 1023px),
+  (max-width: 1439px),
   (max-height: 39.999rem) {
   .wt-mobile {
     display: grid;
@@ -3917,6 +3921,24 @@ svg {
 .fl__head:active {
   opacity: 0.72;
   transition-duration: var(--ui-press-down);
+}
+@media (max-width: 480px) {
+  .fl__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: center;
+  }
+  .fl__spec {
+    grid-column: 1;
+    margin-left: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .fl__toggle {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
 }
 .demo-themes__next {
   transition:

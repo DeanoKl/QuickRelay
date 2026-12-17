@@ -113,6 +113,9 @@ screens, the same copy, in the same order, with no scroll-driven animation. The 
 after the width test so that it cannot be overridden by a wide viewport. Nothing is lost but the
 animation.
 
+The pinned walkthrough starts at 1440 CSS px: the app replica and its step rail need that width to
+fit without clipping. Below it, the same six screens render as a readable stack.
+
 ## Colour and measured contrast
 
 Roles, not raw colours, are what components use: `--ink`, `--ink-2`, `--ink-3` for text weight,
@@ -134,7 +137,7 @@ Re-measure after changing any ground or text token.
 
 ## Performance
 
-The page is one HTML file, one CSS file, and one JS bundle (≈ 443 kB, ≈ 145 kB gzip) with no
+The page is one HTML file, one CSS file, and one JS bundle (≈ 573 kB, ≈ 171 kB gzip) with no
 Three.js, no image assets in the replica, and no webfont that is not used. The replica is DOM and
 CSS, so it costs nothing to load and stays sharp. Typing and cursor motion bypass React to keep the
 pinned section at frame rate.
