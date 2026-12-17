@@ -19,11 +19,6 @@ jobs:
       packages: read
 
     steps:
-      - name: Cancel any in-progress jobs
-        uses: sty cancel-in-progress@v5
-        with:
-          access_token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
