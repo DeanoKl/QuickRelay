@@ -1,0 +1,164 @@
+/* ==========================================================================
+   QuickRelay site — design tokens
+   Single source for colour, type, space, radii, borders, motion and layout.
+   The @theme block maps these onto Tailwind utilities (bg-canvas, text-ink,
+   rounded-panel, duration-micro …). Component CSS only reads tokens.
+
+   Palette posture: "steel floor, on-air amber". The page is the broadcast
+   gallery around an in-game replay screen: cold graphite steel with plate
+   lines, a warm paper white for type, and ONE broadcast colour, on-air amber.
+   The app's cyan stays inside the GUI replica, where it is the software's own
+   signal (see the App window tokens at the bottom).
+
+   See DESIGN.md for roles, measured contrast pairs and usage rules.
+   ========================================================================== */
+
+:root {
+  /* ---- Ground ---------------------------------------------------------- */
+  --canvas: #0e1116; /* page; same value as the app's canvas, used as stage black */
+  --canvas-deep: #090c10; /* the replay stage floor, screen bezel, code wells */
+  --panel: #16202b; /* raised plates: nav sheet, demo tiles, inset panels */
+  --panel-2: #1b2732; /* hover step of a plate */
+
+  /* ---- Type ------------------------------------------------------------ */
+  --ink: #f2f5f8; /* headings, body */
+  --ink-2: #a3aebb; /* secondary copy; ≥ 7:1 everywhere it is used */
+  /* Measured: 5.76 on canvas, 5.01 on panel, 4.61 on a raised card. The
+     earlier #7e8a98 fell to 4.31 on a card, under AA for small text. */
+  --ink-3: #848f9d;
+
+  /* ---- Broadcast signal ------------------------------------------------ */
+  --amber: #ffc145; /* on-air light: focus, selected step, primary action, keycaps */
+  --amber-dim: rgba(255, 193, 69, 0.14); /* selected-row wash */
+  --on-amber: #0e1116; /* text on amber fills (11.7:1) */
+
+  /* ---- Status (semantic only, never decoration) ------------------------ */
+  --green: #34d399; /* WON, ACTIVE */
+  --red: #f87171; /* LOST, PAUSED */
+
+  /* ---- Rules & borders -------------------------------------------------- */
+  --line: #26323d; /* hairlines: decoration and grouping only (< 3:1) */
+  --line-strong: #5f6e7e; /* control borders, ≥ 3:1 on both grounds */
+  --line-live: #ffc145; /* focus and the selected step's rule */
+
+  --ui-focus-ring: var(--amber);
+  --ui-highlight: rgba(255, 193, 69, 0.3);
+  --ui-highlight-on-light: rgba(14, 17, 22, 0.12);
+
+  /* ---- Type ------------------------------------------------------------- */
+  --font-display: "Barlow Semi Condensed", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --font-data: "Cascadia Code", "Consolas", ui-monospace, monospace;
+
+  --text-2xs: 0.6875rem; /* 11 */
+  --text-xs: 0.75rem; /* 12 */
+  --text-sm: 0.8125rem; /* 13 */
+  --text-base: 0.9375rem; /* 15 */
+  --text-lg: 1.125rem; /* 18 */
+  --text-xl: 1.375rem; /* 22 */
+  --text-2xl: 1.75rem; /* 28 */
+  --text-3xl: clamp(2.125rem, 1.5rem + 2.4vw, 2.875rem); /* 34 → 46 */
+  --text-4xl: clamp(2.75rem, 1.6rem + 4.6vw, 4.75rem); /* 44 → 76 */
+  --leading-tight: 0.94;
+  --leading-snug: 1.2;
+  --leading-body: 1.55;
+
+  /* ---- Space (4 px base) ------------------------------------------------ */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --space-9: 6rem;
+  --space-10: 8rem;
+
+  /* ---- Radii ------------------------------------------------------------ */
+  --radius-sm: 4px; /* chips, keycaps */
+  --radius-md: 6px; /* buttons, plates */
+  --radius-panel: 10px; /* demo plates and the code well */
+  --radius-screen: 14px; /* the GUI screen bezel */
+  --radius-pill: 999px;
+
+  /* ---- Layout ----------------------------------------------------------- */
+  --gutter: clamp(1rem, 4vw, 3rem);
+  --container: 1200px;
+  --nav-h: 3.5rem;
+  --measure: 62ch;
+  --measure-tight: 46ch;
+  --rail-w: 15rem;
+  --stage-pad: clamp(0.75rem, 2.2vw, 2rem);
+
+  /* ---- Motion -----------------------------------------------------------
+     Press: key down. Micro: immediately visible answer. Small: hover, underline.
+     Medium: panels, menus, the pointer. Large: the screen's scene changes. */
+  --ease-press: cubic-bezier(0.3, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0.2);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.2, 1.06); /* ~1% overshoot, like a key bottoming out */
+  --duration-press: 90ms;
+  --duration-micro: 140ms;
+  --duration-small: 220ms;
+  --duration-medium: 360ms;
+  --duration-large: 720ms;
+
+  /* Interaction kit roles (see interaction-kit.css). */
+  --ui-press-down: var(--duration-press);
+  --ui-release: 520ms;
+  --ui-hover: 200ms;
+  --ui-focus: 160ms;
+  --ui-state: var(--duration-medium);
+  --ui-ease-out: var(--ease-out);
+  --ui-ease-color: var(--ease-in-out);
+
+  /* ---- Elevation & materials -------------------------------------------- */
+  --shadow-screen:
+    0 1px 0 rgba(255, 255, 255, 0.05) inset,
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 40px 80px -32px rgba(0, 0, 0, 0.8);
+  --shadow-pop: 0 18px 40px -16px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --vignette: radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.035), transparent 60%),
+    radial-gradient(140% 100% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%);
+
+  /* ---- Roles the page stylesheet reads ---------------------------------- */
+  --accent: var(--amber); /* the one signal colour: selection, focus, primary */
+  --accent-soft: var(--amber-dim);
+  --on-accent: var(--on-amber); /* text and icons on an accent fill */
+  --line-2: #34414d; /* plate edges: nav, hero visual, screen bezel (decorative) */
+  --card: var(--panel); /* raised plates */
+  --card-hover: var(--panel-2);
+
+  /* Keycap: a 0.2 rem face drop so buttons read as pressed keys, not cards. */
+  --btn-face: var(--panel);
+  --btn-edge: rgba(0, 0, 0, 0.55);
+  --btn-glow: rgba(255, 193, 69, 0.16);
+
+  /* ---- App window tokens (the GUI replica uses the app's real values) ---- */
+  --app-canvas: var(--canvas);
+  --app-panel: var(--panel);
+  --app-card: var(--card-raised);
+  --app-card-hover: #252c38;
+  --app-line: var(--app-line-base);
+  --app-line-strong: #3b4454;
+  --app-ink: var(--app-ink-base);
+  --app-ink-2: #9aa5b5;
+  --app-muted: #6b7687;
+  --app-accent: var(--app-signal);
+  --app-accent-soft: rgba(34, 211, 238, 0.14);
+  --app-amber: #f59e0b;
+  --app-amber-soft: rgba(245, 158, 11, 0.16);
+  --app-green: #22c55e;
+  --app-on-accent: #091016;
+
+  /* The app's own values, named exactly once so the aliases above stay traceable. */
+  --card-raised: #1e242e;
+  --app-line-base: #2a313c;
+  --app-ink-base: #f0f4f8;
+  --app-signal: #22d3ee;
+
+  color-scheme: dark;
+}
+

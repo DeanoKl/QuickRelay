@@ -1,0 +1,342 @@
+﻿/* ---------------------------------------------------------------------------
+   The replica stage.
+
+   The app window is rendered at its own logical size, 1280 x 800, with the app's
+   own stylesheet and the app's own measurements. Everything here is about placing
+   that fixed-size window inside the page: a wrapper that scales it to the space the
+   walkthrough gives it, a focus ring that marks the control the story is touching,
+   and the overlay windows that sit over the match.
+   --------------------------------------------------------------------------- */
+
+.qr-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* A 16:10 stage scaled to 1280 x 800. The window never reflows. */
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-screen);
+}
+
+.qr-shot {
+  /* The app's own numbers. Nothing inside depends on the page's typography. */
+  --qr-w: 1280px;
+  --qr-h: 800px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--qr-w);
+  height: var(--qr-h);
+  transform-origin: 0 0;
+  /* Scale is set inline by the stage, which measures its own box. */
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+  isolation: isolate;
+}
+
+/* The app's stylesheet is written for <html>/<body>; inside the replica the shell
+   already owns those, so only the element-level rules need repeating. The shell
+   sizes itself to the browser window (`height: 100vh`); here the window is the
+   fixed 1280 x 800 box, so it is pinned to it rather than the viewport. */
+.qr-shot .app-shell {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+
+/* Scrollbars are part of the app's look; the replica shows the same 8 px track. */
+.qr-shot .content-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-canvas);
+}
+
+/* ---- The story's focus ring --------------------------------------------------- */
+
+/* The walkthrough points at the control it is describing. It is drawn outside the
+   app's own CSS so the replica stays exactly the app's: one ring, one accent, and
+   nothing else changes. */
+.qr-shot [data-focus] {
+  position: relative;
+}
+
+.qr-shot [data-focus]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 2px solid var(--accent-cyan);
+  border-radius: calc(var(--radius-sm) + 2px);
+  box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.16);
+  pointer-events: none;
+  z-index: 2;
+  animation: qr-focus-in 260ms ease-out;
+}
+
+@keyframes qr-focus-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The cursor the story moves is drawn by the page, above the replica. */
+.qr-shot .ghost,
+.qr-shot .cursor {
+  position: absolute;
+}
+
+/* ---- The match view ---------------------------------------------------------- */
+
+/* The final step is Rocket League itself, with the app's four overlay windows on
+   top, in the corners they default to. The capture fills the stage; the overlays
+   sit at their real sizes. */
+.qr-match {
+  position: absolute;
+  inset: 0;
+  background: #05070a;
+  overflow: hidden;
+}
+
+.qr-match__shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+/* A real capture is bright and busy; the overlays are dark windows, so a faint
+   scrim keeps their edges readable without dimming the game. */
+.qr-match__scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(5, 7, 10, 0.28) 0%,
+    rgba(5, 7, 10, 0) 18%,
+    rgba(5, 7, 10, 0) 82%,
+    rgba(5, 7, 10, 0.3) 100%
+  );
+  pointer-events: none;
+}
+
+.qr-overlay {
+  position: absolute;
+  z-index: 2;
+  /* The app's overlay windows sit on top of the game; a slight lift reads as a
+     separate window without adding a border the app does not draw. */
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Default positions, from the app's overlay settings (x, y as fractions of the
+   screen; width in px). */
+.qr-overlay--status {
+  left: 1.6%;
+  top: 2.2%;
+  width: 240px;
+  height: 72px;
+}
+
+.qr-overlay--preview {
+  left: 1.6%;
+  top: 11.8%;
+  width: 260px;
+}
+
+/* The counter sits under the status window in the same left column, which is where a
+   player puts it: out of the way of the ball and the boost meter. */
+.qr-overlay--counter {
+  left: 1.6%;
+  top: 32.5%;
+  width: 240px;
+  height: 62px;
+}
+
+/* The clock replaces Rocket League's own clock, centred at the bottom. */
+.qr-overlay--clock {
+  left: 50%;
+  bottom: 1.6%;
+  width: 176px;
+  height: 80px;
+  transform: translateX(-50%);
+}
+
+/* The in-game chat, where Rocket League prints it. This is the game's own text,
+   not an app window, so it is deliberately outside `.qr-overlay`. */
+/* Rocket League prints chat bottom-left in a light sans with a dark outline, in
+   team colours for the sender. Matched here rather than restyled. */
+.qr-match__chat {
+  position: absolute;
+  left: 1.4%;
+  bottom: 2%;
+  z-index: 3;
+  display: grid;
+  gap: 1px;
+  max-width: 44%;
+  padding: 4px 10px 5px;
+  border-radius: var(--radius-sm);
+  background: rgba(5, 7, 10, 0.42);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.qr-match__chat li {
+  display: flex;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* Away side in the game's blue, the local player in its white, which is how
+   Rocket League colours its own chat. */
+.qr-match__chat b {
+  color: #7cc4ff;
+  font-weight: 700;
+}
+
+.qr-match__chat b[data-me="true"] {
+  color: #ffe06b;
+}
+
+.qr-match__chat span[data-new="true"] {
+  animation: qr-chat-in 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes qr-chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Sent confirmation: the app's own toast, at game scale. */
+.qr-match__toast {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 45%, var(--border-subtle));
+  border-radius: var(--radius-md);
+  background: rgba(14, 17, 22, 0.92);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- Overlay diagram inside the In-Game Overlays panel ----------------------- */
+
+.qr-overlay-field {
+  position: relative;
+  height: 300px;
+  background:
+    radial-gradient(80% 120% at 50% 0%, rgba(34, 211, 238, 0.05), transparent 70%),
+    var(--bg-canvas);
+}
+
+
+
+.qr-of-status {
+  position: absolute;
+  left: 2%;
+  top: 4%;
+  width: 200px;
+  height: 66px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  line-height: 1.25;
+}
+
+.qr-of-preview {
+  position: absolute;
+  left: 2%;
+  top: 28%;
+  width: 216px;
+  display: grid;
+  padding: 9px 11px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--accent-cyan);
+  border-radius: var(--radius-md);
+}
+
+.qr-of-counter {
+  position: absolute;
+  right: 3%;
+  bottom: 5%;
+  width: 168px;
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.qr-of-clock {
+  position: absolute;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 7px 13px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+
+
+/* Photo credit for the Rocket League capture, on the image itself: CC BY-ND 2.0
+   requires attribution wherever the work is shown. */
+.qr-match__credit {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  max-width: calc(100% - 12px);
+  z-index: 3;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(5, 7, 10, 0.62);
+  color: rgba(232, 238, 244, 0.78);
+  font-size: 10px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.qr-match__credit a {
+  color: rgba(232, 238, 244, 0.92);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
